@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name         MRB Gold COM TEST17 Spot Second Pass
-// @version      6.0.0-com-test17-spot-second-pass
+// @name         MRB Gold COM TEST18 BG Equip
+// @version      6.0.0-com-test18-bg-equip
 // @description  COM testbasis: originele Gold-logica, uitsluitend op barafranca.com; Engelse selectors nog te valideren.
 // @author       Mrb
 // @include      http://*.barafranca.com/*
@@ -4333,9 +4333,9 @@ Naam3"></textarea><br><br>
         if(f.querySelector('input[name="bgid"]')?.value!==String(id))return;
         const a=f.querySelector('input[name="action"]')?.value||'';
         const txt=clean(f.textContent).toLowerCase();
-        const timer=!!f.querySelector('span[data-timecb="bodyguard"]');
-        if(a==='buy_gun') weapon=/heeft een wapen|has a weapon/.test(txt)||timer||!f.querySelector('input[type="submit"]');
-        if(a==='buy_vest') vest=/heeft een vest|has a vest/.test(txt)||timer||!f.querySelector('input[type="submit"]');
+        const equipButton=f.querySelector('input[type="submit"],button[type="submit"],input[type="button"],button:not([type])');
+        if(a==='buy_gun') weapon=/heeft een wapen|has a (?:weapon|gun)/.test(txt)||!equipButton;
+        if(a==='buy_vest') vest=/heeft een vest|has a vest/.test(txt)||!equipButton;
       });
       const ap=readBar('attack_'+name),dp=readBar('defense_'+name);
       const totalLevel=Math.max(0,Number(m[3])||0);
