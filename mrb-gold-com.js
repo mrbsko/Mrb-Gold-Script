@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name         MRB Gold COM TEST16 Scheduler Diagnostics
-// @version      6.0.0-com-test16-scheduler-diag
+// @name         MRB Gold COM TEST17 Spot Second Pass
+// @version      6.0.0-com-test17-spot-second-pass
 // @description  COM testbasis: originele Gold-logica, uitsluitend op barafranca.com; Engelse selectors nog te valideren.
 // @author       Mrb
 // @include      http://*.barafranca.com/*
@@ -2896,7 +2896,7 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
     }
     if (!canNavigate()) return false;
     markNav();
-    return unsafeWindow.mrbNavigate?.('/?module=GroupCrimes',{source:'spot-second-pass'}) === true;
+    return unsafeWindow.mrbNavigate?.('/?module=GroupCrimes',{source:'spot-second-pass',sameRouteRecovery:true}) === true;
   }
 
   // De server toont na de eerste afronding soms nog één keer dezelfde Spot.
@@ -2929,6 +2929,12 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
     }
 
     if (pass === 'need_spot') {
+      // A result shares the GroupCrimes route but is not the overview.
+      if (isFinalResultPage()) {
+        if (Date.now() - Number(get(K.lastNav, 0) || 0) >= 10000) loadGroupCrimesForSecondPass();
+        setStatus('SECOND_PASS_WAIT_GROUP', 'Spot-uitkomst nog zichtbaar; wachten op echt Groepsmisdaden-overzicht.');
+        return true;
+      }
       // Het spel kan na het opnieuw openen van GroupCrimes direct het actieve
       // Overval Details-scherm tonen, zonder tussenliggende Spot-link. Dat is
       // juist de serverbug-pagina waarop de tweede Start/Update nodig is.
@@ -2955,6 +2961,10 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
     }
 
     if (pass === 'reopened') {
+      if (isFinalResultPage()) {
+        set(K.secondPass, 'need_spot');
+        return true;
+      }
       if (isActiveSpotDetailsPage()) return false;
       if (isGroupPage()) {
         const entry = findSpotEntry();
