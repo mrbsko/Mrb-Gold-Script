@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST30S BG Equip
-// @version      6.0.0-test30S-bg-equip
+// @name         MRB Gold NL TEST30T SPOT CANCEL
+// @version      6.0.0-test30T-spot-cancel
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -3059,7 +3059,22 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
     // Geen zichtbaar debugpaneel in de geïntegreerde MRB Gold-module.
   }
 
+  // Explicit server cancellation is terminal, even during second-pass.
+  function isSpotCancelledResult() {
+    return /someone beat you to raiding this spot|raid will be automatically cancelled/i.test(pageText());
+  }
+
   async function leaderTick() {
+    if (isGroupPage() && isSpotCancelledResult()) {
+      if (state() !== 'COMPLETE') resetFlow(false);
+      setStatus('COMPLETE', 'Spot Overval door server geannuleerd. Terug naar Mijn Account voor actuele timer.');
+      if (canNavigate()) {
+        markNav();
+        unsafeWindow.mrbNavigate?.('/information.php', {source:'spot-cancel-result', yield:true});
+      }
+      return;
+    }
+
     // 5.8.44: servercooldown controleren VOOR enige second-pass/recovery-navigatie.
     // Dit voorkomt precies de GroupCrimes -> Mijn Account -> GroupCrimes lus van een stale secondPass.
     const freshSecondPass = validFreshSecondPass();
