@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name         MRB Gold COM TEST18 BG Equip
-// @version      6.0.0-com-test18-bg-equip
+// @name         MRB Gold COM TEST19 SPOT CANCEL
+// @version      6.0.0-com-test19-spot-cancel
 // @description  COM testbasis: originele Gold-logica, uitsluitend op barafranca.com; Engelse selectors nog te valideren.
 // @author       Mrb
 // @include      http://*.barafranca.com/*
@@ -3070,7 +3070,22 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
     // Geen zichtbaar debugpaneel in de geïntegreerde MRB Gold-module.
   }
 
+  // Explicit server cancellation is terminal, even during second-pass.
+  function isSpotCancelledResult() {
+    return /someone beat you to raiding this spot|raid will be automatically cancelled/i.test(pageText());
+  }
+
   async function leaderTick() {
+    if (isGroupPage() && isSpotCancelledResult()) {
+      if (state() !== 'COMPLETE') resetFlow(false);
+      setStatus('COMPLETE', 'Spot Overval door server geannuleerd. Terug naar Mijn Account voor actuele timer.');
+      if (canNavigate()) {
+        markNav();
+        unsafeWindow.mrbNavigate?.('/information.php', {source:'spot-cancel-result', yield:true});
+      }
+      return;
+    }
+
     // 5.8.44: servercooldown controleren VOOR enige second-pass/recovery-navigatie.
     // Dit voorkomt precies de GroupCrimes -> Mijn Account -> GroupCrimes lus van een stale secondPass.
     const freshSecondPass = validFreshSecondPass();
