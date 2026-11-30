@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST30R Spot Second Pass
-// @version      6.0.0-test30R-spot-second-pass
+// @name         MRB Gold NL TEST30S BG Equip
+// @version      6.0.0-test30S-bg-equip
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -4324,9 +4324,9 @@ Naam3"></textarea><br><br>
         if(f.querySelector('input[name="bgid"]')?.value!==String(id))return;
         const a=f.querySelector('input[name="action"]')?.value||'';
         const txt=clean(f.textContent).toLowerCase();
-        const timer=!!f.querySelector('span[data-timecb="bodyguard"]');
-        if(a==='buy_gun') weapon=/heeft een wapen|has a weapon/.test(txt)||timer||!f.querySelector('input[type="submit"]');
-        if(a==='buy_vest') vest=/heeft een vest|has a vest/.test(txt)||timer||!f.querySelector('input[type="submit"]');
+        const equipButton=f.querySelector('input[type="submit"],button[type="submit"],input[type="button"],button:not([type])');
+        if(a==='buy_gun') weapon=/heeft een wapen|has a (?:weapon|gun)/.test(txt)||!equipButton;
+        if(a==='buy_vest') vest=/heeft een vest|has a vest/.test(txt)||!equipButton;
       });
       const ap=readBar('attack_'+name),dp=readBar('defense_'+name);
       const totalLevel=Math.max(0,Number(m[3])||0);
