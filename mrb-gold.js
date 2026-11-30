@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold Edition TEST30Q - Spot Driver Passive Wait
-// @version      6.0.0-test30Q-spot-driver-passive-wait
+// @name         MRB Gold NL TEST30R Spot Second Pass
+// @version      6.0.0-test30R-spot-second-pass
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -2885,7 +2885,7 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
     }
     if (!canNavigate()) return false;
     markNav();
-    return unsafeWindow.mrbNavigate?.('/?module=GroupCrimes',{source:'spot-second-pass'}) === true;
+    return unsafeWindow.mrbNavigate?.('/?module=GroupCrimes',{source:'spot-second-pass',sameRouteRecovery:true}) === true;
   }
 
   // De server toont na de eerste afronding soms nog één keer dezelfde Spot.
@@ -2918,6 +2918,12 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
     }
 
     if (pass === 'need_spot') {
+      // A result shares the GroupCrimes route but is not the overview.
+      if (isFinalResultPage()) {
+        if (Date.now() - Number(get(K.lastNav, 0) || 0) >= 10000) loadGroupCrimesForSecondPass();
+        setStatus('SECOND_PASS_WAIT_GROUP', 'Spot-uitkomst nog zichtbaar; wachten op echt Groepsmisdaden-overzicht.');
+        return true;
+      }
       // Het spel kan na het opnieuw openen van GroupCrimes direct het actieve
       // Overval Details-scherm tonen, zonder tussenliggende Spot-link. Dat is
       // juist de serverbug-pagina waarop de tweede Start/Update nodig is.
@@ -2944,6 +2950,10 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
     }
 
     if (pass === 'reopened') {
+      if (isFinalResultPage()) {
+        set(K.secondPass, 'need_spot');
+        return true;
+      }
       if (isActiveSpotDetailsPage()) return false;
       if (isGroupPage()) {
         const entry = findSpotEntry();
