@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST30T SPOT CANCEL
-// @version      6.0.0-test30T-spot-cancel
+// @name         MRB Gold NL TEST30U ENTEREN IDLE HOME
+// @version      6.0.0-test30U-enteren-idle-home
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -11622,6 +11622,8 @@ paint();
   window.addEventListener('popstate',()=>idleHomeTouch('popstate'),true);
 
   function idleHomeBusyReason(){
+    // TEST30U: Enteren owns its current page while enabled.
+    try { if (GM_Get('enteren_on',false) === true) return 'enteren-active'; } catch(_) {}
     try { if (unsafeWindow.mrbSessionSafeMode?.active?.()) return 'session-safe-mode'; } catch(_) {}
     try { if (unsafeWindow.mrbServerBackoff?.active?.()) return 'server-backoff'; } catch(_) {}
     try { if (unsafeWindow.mrbManualControl?.isPaused?.()) return 'manual-control'; } catch(_) {}
