@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name         MRB Gold COM TEST19 SPOT CANCEL
-// @version      6.0.0-com-test19-spot-cancel
+// @name         MRB Gold COM TEST20 SPOT TRAVEL
+// @version      6.0.0-com-test20-spot-travel
 // @description  COM testbasis: originele Gold-logica, uitsluitend op barafranca.com; Engelse selectors nog te valideren.
 // @author       Mrb
 // @include      http://*.barafranca.com/*
@@ -2400,6 +2400,7 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
     // Start/Update-knop mag nooit 30-35 seconden wachten op een oude state.
     if (role() === 'leader' && isGroupPage() && isActiveSpotDetailsPage() && activeDriverReady() && findStartUpdate()) return 1200;
     const st = state();
+    if (role() === 'driver' && spotTravelTarget) return 1200;
     const at = timerAt();
     if (at > Date.now()) {
       const untilReady = Math.max(500, at - Date.now() + 100);
@@ -2440,6 +2441,7 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
   function markNav() { set(K.lastNav, Date.now()); }
 
   function resetFlow(keepTimer = true) {
+    clearSpotTravel();
     set(K.state, 'IDLE'); set(K.leaderGo, false); set(K.driverAccepted, false);
     set(K.startCount, 0); set(K.lastAction, 0); set(K.lastNav, 0); set(K.lastReadyCheck, 0); set(K.driverAcceptedAt, 0); set(K.driverLastVerify, 0); set(K.startClickedAt, 0); set(K.secondPass, ''); set(K.spotOpenedAt, 0); set(K.driverProbeAt, 0);
     if (!keepTimer) { set(K.timerReady, false); set(K.timerAt, 0); }
@@ -3052,7 +3054,7 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
 
       // Spot krijgt pas ownership zodra er werkelijk een Spot-opdracht bestaat:
       // Leider-flow na openen/invite, of Driver na echte acceptatie/auto-ready.
-      const active=/^(?:GO_GROUP|OPEN_SPOT|WAIT_ACTIVE_DETAILS|INVITE_SENT|WAIT_DRIVER_READY|RECHECK_DRIVER_READY|RECHECK_DRIVER_READY_HOME|RECHECK_DRIVER_READY_GROUP|WAIT_START_CONTROL|WAIT_START_SETTLE|RECHECK_AFTER_START|WAIT_START_RECHECK_NAV|WAIT_START_BACKGROUND|RECOVER_GROUP|SECOND_PASS_|SPOT_FINALIZE_|SPOT_PAGE_SETTLE|DRIVER_ACCEPT_CLICKED|DRIVER_READY)/.test(st);
+      const active=/^(?:GO_GROUP|OPEN_SPOT|WAIT_ACTIVE_DETAILS|INVITE_SENT|WAIT_DRIVER_READY|RECHECK_DRIVER_READY|RECHECK_DRIVER_READY_HOME|RECHECK_DRIVER_READY_GROUP|WAIT_START_CONTROL|WAIT_START_SETTLE|RECHECK_AFTER_START|WAIT_START_RECHECK_NAV|WAIT_START_BACKGROUND|RECOVER_GROUP|SECOND_PASS_|SPOT_FINALIZE_|SPOT_PAGE_SETTLE|DRIVER_TRAVEL|DRIVER_ACCEPT_CLICKED|DRIVER_READY)/.test(st);
 
       if(passiveDriverProbe) {
         unsafeWindow.mrbGroupTransaction?.release?.('spot','spot driver probe yield '+st.toLowerCase());
@@ -3397,7 +3399,61 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
     }
   }
 
+  // Spot Driver: validate the invitation city before selecting any car.
+  const spotTravelCities = {Detroit:0,Chicago:1,Palermo:2,'New York':3,'Las Vegas':4,Philadelphia:5,Baltimore:6,Corleone:7};
+  let spotTravelTarget = '', spotTravelUntil = 0, spotTravelPromptAt = 0, spotTravelConfirmAt = 0;
+  function spotCity(value) { return Object.keys(spotTravelCities).find(c => low(c) === low(value)) || ''; }
+  function spotCurrentCity() {
+    return spotCity(document.querySelector('.top-city-text a,.top-city-text,#cityName,.cityName')?.textContent);
+  }
+  function spotInviteCity() {
+    const root = document.querySelector('#game_container, #game_container_wrapper, main');
+    for (const row of root?.querySelectorAll('tr') || []) {
+      const cells = row.querySelectorAll(':scope > th,:scope > td');
+      if (cells.length >= 2 && /^(stad|city)\s*:?$/i.test(norm(cells[0].textContent))) {
+        const city = spotCity(cells[1].textContent); if (city) return city;
+      }
+    }
+    return '';
+  }
+  function clearSpotTravel() { spotTravelTarget=''; spotTravelUntil=0; spotTravelPromptAt=0; spotTravelConfirmAt=0; }
+  function spotDriverTravel() {
+    if (!spotTravelTarget) return false;
+    const target = spotTravelTarget;
+    if (Date.now() > spotTravelUntil) {
+      clearSpotTravel();
+      setStatus('DRIVER_PASSIVE_READY','Reis niet bevestigd; nieuwe uitnodigingscontrole via Mijn Account.');
+      if (canNavigate()) { markNav(); unsafeWindow.mrbNavigate?.('/information.php',{source:'spot-driver-travel-timeout'}); }
+      return true;
+    }
+    if (spotCurrentCity() === target) {
+      clearSpotTravel();
+      setStatus('DRIVER_PASSIVE_READY',`Aangekomen in ${target}; uitnodiging opnieuw controleren.`);
+      if (canNavigate()) { markNav(); unsafeWindow.mrbNavigate?.('/information.php',{source:'spot-driver-travel-arrived'}); }
+      return true;
+    }
+    setStatus('DRIVER_TRAVEL',`Driver reist eerst naar ${target}; auto-inzet geblokkeerd.`);
+    const root=document.querySelector('#game_container, #game_container_wrapper, main');
+    const onTravel=/moduletravel/i.test(String(root?.className||'')) || !!document.querySelector('#module_Travel,.moduleTravel');
+    if (!onTravel) {
+      if (canNavigate()) { markNav(); unsafeWindow.mrbNavigate?.('/?module=Travel',{source:'spot-driver-travel'}); }
+      return true;
+    }
+    if (spotTravelConfirmAt) return true;
+    const confirm=document.querySelector('.jqi button[name="jqi_state0_buttonTravel"][value="true"]');
+    if (spotTravelPromptAt && visible(confirm) && !confirm.disabled) {
+      if (clickOnce(confirm)) spotTravelConfirmAt=Date.now();
+      return true;
+    }
+    if (spotTravelPromptAt || [...document.querySelectorAll('.jqi')].some(visible)) return true;
+    const id=spotTravelCities[target];
+    const link=root?.querySelector(`a[onclick^="onTravelData(${id})"]`);
+    if (visible(link) && clickOnce(link)) spotTravelPromptAt=Date.now();
+    return true;
+  }
+
   async function driverTick() {
+    if (spotDriverTravel()) return;
     if (spotPageSettling()) {
       const remaining = Math.max(0, SPOT_PAGE_SETTLE - (Date.now() - Number(get(K.spotOpenedAt, 0) || 0)));
       setStatus('DRIVER_SPOT_PAGE_SETTLE', `Spot-uitnodigingspagina wordt opgebouwd; Driver wacht ongeveer ${Math.ceil(remaining / 1000)} sec zonder opnieuw te navigeren.`);
@@ -3411,6 +3467,14 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
       return;
     }
     if (isDriverInvitePage()) {
+      const target = spotInviteCity(), current = spotCurrentCity();
+      if (!target || !current) {
+        setStatus('DRIVER_WAIT_CITY','Stad niet betrouwbaar gelezen; geen auto inzetten.'); return;
+      }
+      if (target !== current) {
+        spotTravelTarget=target; spotTravelUntil=Date.now()+45000;
+        spotDriverTravel(); return;
+      }
       const accept = findAcceptInvite();
       const accepted = get(K.driverAccepted, false) === true;
       const acceptedAt = Number(get(K.driverAcceptedAt, 0) || 0);
