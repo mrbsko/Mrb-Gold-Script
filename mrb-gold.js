@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST30X SLOTS JACKPOT DROP
-// @version      6.0.0-test30X-slots-jackpot-drop
+// @name         MRB Gold NL TEST30Y SLOTS JACKPOT READ
+// @version      6.0.0-test30Y-slots-jackpot-read
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -13339,7 +13339,7 @@ paint();
   function readJackpot(){
     const root = document.querySelector('#game_container');
     const text = root?.innerText || '';
-    const match = text.match(/(?:De\s+Jackpot\s+is\s+momenteel|(?:The\s+)?Jackpot\s+is\s+(?:currently|now)|Current\s+Jackpot)\s*:?\s*\$\s*(\d+(?:[,. ]\d{3})*)(?![\d,.])/i);
+    const match = text.match(/(?:De\s+Jackpot\s+is\s+momenteel|(?:The\s+)?Jackpot\s+is\s+(?:currently|now)|Current\s+Jackpot)\s*:?\s*\$\s*(\d+(?:[,. ]\d{3})*)(?!\d|[,.]\d| \d)/i);
     if (!match) return null;
     const amount = Number(match[1].replace(/\D/g,''));
     return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
