@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name         MRB Gold COM TEST20 SPOT TRAVEL
-// @version      6.0.0-com-test20-spot-travel
+// @name         MRB Gold COM TEST22 SLOTS JACKPOT DROP
+// @version      6.0.0-com-test22-slots-jackpot-drop
 // @description  COM testbasis: originele Gold-logica, uitsluitend op barafranca.com; Engelse selectors nog te valideren.
 // @author       Mrb
 // @include      http://*.barafranca.com/*
@@ -1320,6 +1320,7 @@ class MRBPerfMutationObserver extends MutationObserver {
       const crimesCarsPriority = source.toLowerCase().includes('crimes-cars');
       const yieldNavigation = meta?.yield === true && /information\.php/i.test(String(target||''));
       const wanted = canonical(target);
+      try { if (!meta?.serverBackoffBypass && unsafeWindow.mrbSlotsOwnsPage?.()) return false; } catch(_) {}
       const current = currentCanonical();
 
       // TEST10: na een server-403 geen automatische requeststorm. De bestaande
@@ -11755,6 +11756,7 @@ paint();
     return true;
   }
   function atomicFlowBlocksPreempt(){
+    try { if (unsafeWindow.mrbSlotsOwnsPage?.()) return 'slots-active'; } catch(_) {}
     // Race: alleen echte atomaire transactiefasen blokkeren. WAITING_DRIVER/DRIVER_READY
     // zijn in TEST6 expliciet yield-fasen en geven de pagina vrij.
     try { if(unsafeWindow.mrbRaceTransaction?.active?.()===true) return 'race-atomic'; } catch(_) {}
@@ -11798,6 +11800,7 @@ paint();
   window.addEventListener('popstate',()=>idleHomeTouch('popstate'),true);
 
   function idleHomeBusyReason(){
+    try { if (GM_Get('slots_auto_on',false) === true) return 'slots-active'; } catch(_) {}
     try { if (unsafeWindow.mrbSessionSafeMode?.active?.()) return 'session-safe-mode'; } catch(_) {}
     try { if (unsafeWindow.mrbServerBackoff?.active?.()) return 'server-backoff'; } catch(_) {}
     try { if (unsafeWindow.mrbManualControl?.isPaused?.()) return 'manual-control'; } catch(_) {}
@@ -13382,6 +13385,12 @@ paint();
   const K_LAST_CLICK = 'slots_last_click_ts_v3';
   let on = GM_Get(K_ON, false);
   let timer = null;
+  const K_JACKPOT = 'slots_jackpot_stopped_v1';
+  let jackpot = GM_Get(K_JACKPOT, false) === true;
+  const K_DROP = 'slots_jackpot_drop_stopped_v1';
+  const K_AMOUNT = 'slots_jackpot_previous_v1';
+  let dropped = GM_Get(K_DROP, false) === true;
+  let previous = on ? Number(GM_Get(K_AMOUNT, 0)) || 0 : 0;
 
   const block = addBlock(`
     <h4>Slots</h4>
@@ -13400,7 +13409,7 @@ paint();
     q('#slToggle',block).textContent = on ? 'Stop' : 'Start';
     q('#slStatus',block).innerHTML  = on
       ? '<span class="ok">✅ Actief</span>'
-      : '<span class="bad">⛔</span>';
+      : (jackpot ? '<span class="ok">🏆 Jackpot gewonnen – gestopt</span>' : (dropped ? '<span class="bad">🛑 Jackpot gedaald – gestopt</span>' : '<span class="bad">Handmatig gestopt</span>'));
     const hint = q('#slHint', block);
     if (hint) hint.textContent = msg || (on ? 'Zoekt naar de Slots-knop en blijft actief na refresh/navigation.' : '');
   }
@@ -13425,12 +13434,26 @@ paint();
   }
 
   function findSlotButton(){
-    const candidates = Array.from(document.querySelectorAll('input[type="submit"], input[type="button"], button, a'))
+    const candidates = Array.from(document.querySelectorAll('#game_container input[type="submit"], #game_container input[type="button"], #game_container button'))
       .filter(el => !el.disabled && el.offsetParent !== null);
 
     return candidates.find(el => /^(Pull Handle|Spin|Draai|Draaien|Trek|Trek hendel|Speel)$/i.test(btnText(el)))
-        || candidates.find(el => /pull\s*handle|spin|slot|draai|trek|speel/i.test(btnText(el)))
         || null;
+  }
+
+  function jackpotVisible(){
+    const root = document.querySelector('#game_container');
+    return !!root && /YOU\s+WON\s+THE\s+JACKPOT|JE\s+HEBT\s+DE\s+JACKPOT\s+GEWONNEN/i.test(root.innerText || '');
+  }
+  unsafeWindow.mrbSlotsOwnsPage = () => on && (!!findSlotButton() || jackpotVisible());
+
+  function readJackpot(){
+    const root = document.querySelector('#game_container');
+    const text = root?.innerText || '';
+    const match = text.match(/(?:De\s+Jackpot\s+is\s+momenteel|(?:The\s+)?Jackpot\s+is\s+(?:currently|now)|Current\s+Jackpot)\s*:?\s*\$\s*(\d+(?:[,. ]\d{3})*)(?![\d,.])/i);
+    if (!match) return null;
+    const amount = Number(match[1].replace(/\D/g,''));
+    return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
   }
 
   function safeClick(el){
@@ -13461,8 +13484,18 @@ paint();
       return;
     }
 
+    if (jackpotVisible()){ stop(true); return; }
     const btn = findSlotButton();
     if (btn){
+      const amount = readJackpot();
+      if (amount === null){
+        ui('Jackpotwaarde niet leesbaar; wacht op geldige waarde.');
+        schedule(3000);
+        return;
+      }
+      if (previous > 0 && amount < previous){ stop(false, true); return; }
+      previous = amount;
+      GM_Set(K_AMOUNT, previous);
       const wait = remainingClickDelay();
       if (wait > 0){
         ui('Wacht op veilige klikpauze…');
@@ -13471,6 +13504,7 @@ paint();
       }
       ui('Slots actief: knop gevonden, klik gepland.');
       GM_Set(K_LAST_CLICK, Date.now());
+      if (jackpotVisible()){ stop(true); return; }
       safeClick(btn);
       schedule(actionDelay());
     } else {
@@ -13480,13 +13514,25 @@ paint();
   }
 
   function start(){
+    jackpot = false;
+    dropped = false;
+    previous = 0;
+    GM_Set(K_DROP, false);
+    GM_Set(K_AMOUNT, 0);
+    GM_Set(K_JACKPOT, false);
     on = true;
     GM_Set(K_ON, true);
     ui();
     schedule(Math.max(250, remainingClickDelay() + 50));
   }
 
-  function stop(){
+  function stop(won=false, drop=false){
+    jackpot = won === true;
+    dropped = !jackpot && drop === true;
+    GM_Set(K_DROP, dropped);
+    GM_Set(K_AMOUNT, 0);
+    previous = 0;
+    GM_Set(K_JACKPOT, jackpot);
     on = false;
     GM_Set(K_ON, false);
     clear();
@@ -13616,6 +13662,7 @@ paint();
     return !!(el && (el.matches?.('input,textarea,select,[contenteditable="true"]')) && !el.closest?.('#mrbGoldMenu'));
   }
   function safeToRefresh(){
+    if (unsafeWindow.mrbSlotsOwnsPage?.()) return false;
     if(mrbContinuousPageActivity()) return false;
     if(gateVisible()||plannerBusy()||moduleFlowBusy()||realPopupVisible()||inputBusy()) return false;
     if(document.hidden) return false;
@@ -13632,6 +13679,7 @@ paint();
     return !!(cooldownText || nowBtn);
   }
   function safeForForcedPeriodicRefresh(){
+    if (unsafeWindow.mrbSlotsOwnsPage?.()) return false;
     if(mrbContinuousPageActivity()) return false;
     if(gateVisible()||inputBusy()||document.hidden) return false;
     // Periodieke refresh blijft conservatief: onbekende actieve dialogen worden
