@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST31A RACE HOMETOWN COOLDOWN
-// @version      6.0.0-test31A-race-hometown-cooldown
+// @name         MRB Gold NL TEST31B BG CUSTOM SAVE
+// @version      6.0.0-test31B-bg-custom-save
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -4360,7 +4360,8 @@ Naam3"></textarea><br><br>
   renderCustom();
 
   function save(){
-    mode=modeEl.value;
+    // Alleen een echte gebruikerskeuze mag de opgeslagen modus wijzigen.
+    modeEl.value=mode;
     autoEquip=!!block.querySelector('#mrbBgEquip').checked;
     if(mode==='custom'){
       ALL.forEach(n=>custom[n]={
@@ -4537,6 +4538,7 @@ Naam3"></textarea><br><br>
     return due>Date.now() ? due : Date.now()+250;
   }
   function paint(){
+    if(modeEl.value!==mode)modeEl.value=mode;
     block.querySelector('#mrbBgToggle').textContent=on?'Stop':'Start';
     block.querySelector('#mrbBgStatus').innerHTML=on?'<span class="ok">✅ Actief</span>':'<span class="bad">⛔ Uit</span>';
     const pr=block.querySelector('#mrbBgPriority');
@@ -4648,7 +4650,16 @@ Naam3"></textarea><br><br>
   }
 
 
-  modeEl.addEventListener('change',()=>{mode=modeEl.value;renderCustom();save();});
+  modeEl.addEventListener('change',e=>{
+    if(!e.isTrusted){modeEl.value=mode;return;}
+    const selected=modeEl.value;
+    if(selected!=='custom' && !Object.prototype.hasOwnProperty.call(PRESETS,selected)){modeEl.value=mode;return;}
+    mode=selected;renderCustom();save();
+  });
+  // Custom wijzigingen worden ook zonder Save-knop bewaard.
+  customRoot.addEventListener('change',e=>{
+    if(e.isTrusted && mode==='custom' && e.target.matches('[data-bg-use],[data-bg-att],[data-bg-def]'))save();
+  });
   block.querySelector('#mrbBgPriority').addEventListener('click',()=>{
     priorityMode=priorityMode==='strict'?'normal':'strict';
     GM_Set(K_PRIORITY,priorityMode);
@@ -4659,7 +4670,7 @@ Naam3"></textarea><br><br>
   block.querySelector('#mrbBgToggle').addEventListener('click',()=>{
     save(); on=!on; GM_Set(K_ON,on); if(on)setWorkState(true,Date.now()); lastStatus=on?'Trainer gestart':'Trainer gestopt'; paint();
   });
-  block.querySelector('#mrbBgEquip').addEventListener('change',save);
+  block.querySelector('#mrbBgEquip').addEventListener('change',e=>{if(e.isTrusted)save();else e.target.checked=autoEquip;});
   async function bodyguardUnifiedTask(){
     paint();
     if(on) await tick();
@@ -7549,7 +7560,10 @@ try {
     };
 
     // Driver-layout kan maar één geldige optie bevatten. Die moet ook bevestigd worden.
-    const selects = Array.from(document.querySelectorAll('select'));
+    const gameRoot=document.querySelector('#game_container');
+    if(!gameRoot)return false;
+    const inGame=el=>!el.closest('#mrbGoldMenu,#geneoSuperMenu');
+    const selects = Array.from(gameRoot.querySelectorAll('select')).filter(inGame);
     for (const sel of selects){
       if (!sel || sel.disabled || !sel.options || !sel.options.length) continue;
       const opts = Array.from(sel.options);
@@ -7562,8 +7576,8 @@ try {
     }
 
     // Fallback voor layouts met radio's/checkboxes voor auto's.
-    const carInputs = Array.from(document.querySelectorAll('input[type="radio"], input[type="checkbox"]'))
-      .filter(i => !i.disabled && /car|auto|race/i.test((i.name || '') + ' ' + (i.id || '') + ' ' + (i.value || '')));
+    const carInputs = Array.from(gameRoot.querySelectorAll('input[type="radio"], input[type="checkbox"]'))
+      .filter(i => inGame(i) && !i.disabled && /car|auto|race/i.test((i.name || '') + ' ' + (i.id || '') + ' ' + (i.value || '')));
     if (carInputs.length && !carInputs.some(i => i.checked)){
       const first = carInputs[0];
       first.checked = true;
@@ -8069,10 +8083,12 @@ try {
 
   // ------------------ UI handlers ------------------
   q('#raceHomeOn',block).addEventListener('change',e=>{
+    if(!e.isTrusted){e.target.checked=homeOn;return;}
     homeOn=!!e.target.checked; GM_Set('race_hometown_on_v1',homeOn);paint();
     homeHint(homeOn?'Kies hometown; terugreis volgt vliegtimer':'Hometown uit');
   });
   q('#raceHomeCity',block).addEventListener('change',e=>{
+    if(!e.isTrusted){e.target.value=homeCity;return;}
     homeCity=e.target.value;GM_Set('race_hometown_city_v1',homeCity);paint();
   });
   block.querySelectorAll('input[name="raceRole"]').forEach(r=>{
