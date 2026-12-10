@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST30Y SLOTS JACKPOT READ
-// @version      6.0.0-test30Y-slots-jackpot-read
+// @name         MRB Gold NL TEST30Z RACE HOMETOWN
+// @version      6.0.0-test30Z-race-hometown
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -6689,6 +6689,11 @@ try {
   let raceRole        = normalizeRaceRole(GM_Get("race_role", "leader")); // 'leader' | 'slave' (Driver in UI)
   GM_Set("race_role", raceRole);
   let raceAutoTravel  = GM_Get("race_autoTravel", false); // auto-travel voor driver
+  const HOME_CITIES = ['Detroit','Chicago','Palermo','New York','Las Vegas','Philadelphia','Baltimore','Corleone'];
+  let homeOn = GM_Get('race_hometown_on_v1',false) === true;
+  let homeCity = String(GM_Get('race_hometown_city_v1',''));
+  let homeTrip = null;
+  let homeRetryAt = 0;
   let raceCorePhase = 'IDLE';
   let raceCoreDetail = 'gereed';
   let raceCoreUpdatedAt = Date.now();
@@ -6814,6 +6819,11 @@ try {
         <input type="checkbox" id="raceAutoTravel" ${raceAutoTravel?'checked':''}>
         Travel <span style="opacity:.85">(driver: naar race-stad reizen)</span>
       </label>
+    </div>
+    <div id="raceHomeSettings" style="margin-top:6px;border-top:1px solid rgba(255,214,102,.16);padding-top:6px">
+      <label><input type="checkbox" id="raceHomeOn"> Automatisch terug naar hometown</label>
+      <div class="gm-row" style="margin-top:4px"><span>Hometown:</span><select id="raceHomeCity"><option value="">Kies stad</option>${HOME_CITIES.map(c=>'<option value="'+c+'">'+c+'</option>').join('')}</select></div>
+      <div id="raceHomeHint" style="font-size:11px;opacity:.9"></div>
     </div>
   `,'01-race');
 
@@ -7004,6 +7014,10 @@ try {
       ? `<span class="ok">✅ Actief</span>`
       : '<span class="bad">⛔</span>';
 
+    q('#raceHomeSettings',block).style.display = raceRole==='leader' ? '' : 'none';
+    q('#raceHomeOn',block).checked = homeOn;
+    q('#raceHomeCity',block).value = homeCity;
+    q('#raceHomeCity',block).disabled = !homeOn;
     const travelEl = q('#raceAutoTravel', block);
     if (travelEl){
       travelEl.checked = !!raceAutoTravel;
@@ -7012,6 +7026,7 @@ try {
   }
 
   function stopRaceScript(reason){
+    if(homeTrip){homeTrip=null;unsafeWindow.mrbGroupTransaction?.release?.('race','hometown gestopt');}
     raceReleaseAction();
     scriptAan = false;
     GM_Set("race_scriptAan", false);
@@ -7092,6 +7107,116 @@ try {
       || Array.from(document.querySelectorAll('button.jqibutton, .jqibuttons button, button.btn'))
            .find(b => /travel/i.test(b.textContent || ''))
       || null;
+  }
+
+  // Hometown uses the existing Race callback and central group owner.
+  function homeEnabled(){ return scriptAan && raceRole==='leader' && homeOn && HOME_CITIES.includes(homeCity); }
+  function homeHint(msg){ q('#raceHomeHint',block).textContent=msg; }
+  function homeCurrentCity(){
+    const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+    const top=clean(document.querySelector('.top-city-text a,.top-city-text,#cityName,.cityName')?.textContent);
+    const exact=HOME_CITIES.find(c=>c.toLowerCase()===top.toLowerCase());
+    if(exact)return exact;
+    const root=document.querySelector('#game_container');
+    for(const row of root?.querySelectorAll('tr')||[]){
+      const cells=row.querySelectorAll(':scope > th,:scope > td');
+      if(cells.length>=2 && /^(?:stad|city|huidige stad|current city)\s*:?$/i.test(clean(cells[0].textContent))){
+        const city=HOME_CITIES.find(c=>c.toLowerCase()===clean(cells[cells.length-1].textContent).toLowerCase());
+        if(city)return city;
+      }
+    }
+    return '';
+  }
+  function homeFlightTimer(){
+    const root=document.querySelector('#game_container');
+    for(const row of root?.querySelectorAll('tr')||[]){
+      const cells=row.querySelectorAll(':scope > th,:scope > td');
+      if(cells.length>=2 && /^(?:reis|travel|vlucht|flight|volgende reis|next travel|volgende vlucht|next flight)\s*[:?]?$/i.test(String(cells[0].textContent||'').trim()))
+        return String(cells[cells.length-1].textContent||'').replace(/\s+/g,' ').trim();
+    }
+    return '';
+  }
+  function homeBlocked(){
+    if(isLoggedOut() || unsafeWindow.mrbManualControl?.isPaused?.() || unsafeWindow.mrbServerBackoff?.active?.() || unsafeWindow.mrbSessionSafeMode?.active?.())return true;
+    if(unsafeWindow.mrbGroupTransaction?.blocked?.('race'))return true;
+    const h=unsafeWindow.mrbHeistCoreControl?.getState?.();
+    if(h?.enabled && /^(?:leader_start_pending|driver_start_pending|inviting|waiting|starting|started|driver|driver_accept|travel)$/i.test(h.phase||''))return true;
+    const sp=unsafeWindow.mrbSpotRaidCoreV3?.getState?.();
+    if(sp?.enabled && /^(?:OPEN_SPOT|INVITE_SENT|WAIT_DRIVER_READY|RECHECK_DRIVER_READY|WAIT_START|SECOND_PASS|SPOT_FINALIZE|DRIVER_ACCEPT_CLICKED|DRIVER_READY|DRIVER_WAIT_LEADER|DRIVER_WAIT_SERVER|DRIVER_TRAVEL)/i.test(sp.state||''))return true;
+    return false;
+  }
+  function finishHomeTrip(msg,failed=false){
+    homeTrip=null;
+    homeRetryAt=failed?Date.now()+15000:0;
+    homeHint(msg);
+    raceReleaseAction(msg);
+    unsafeWindow.mrbGroupTransaction?.release?.('race',msg);
+    clearRacePlan();
+    if(scriptAan){
+      unsafeWindow.mrbNavigate?.('/information.php',{source:'race-hometown-return'});
+      next(()=>checkAvailability(true),2000);
+    }
+  }
+  function homeTravelStep(){
+    const trip=homeTrip;
+    if(!trip)return;
+    if(!homeEnabled() || homeCity!==trip.city){finishHomeTrip('Hometown-reis afgebroken');return;}
+    if(homeCurrentCity()===trip.city){finishHomeTrip('Aangekomen in '+trip.city);return;}
+    if(Date.now()>trip.until){finishHomeTrip('Reis niet bevestigd; opnieuw controleren',true);return;}
+    if(homeBlocked()){next(homeTravelStep,1000);return;}
+    const root=document.querySelector('#game_container');
+    const onTravel=/moduletravel/i.test(String(root?.className||'')) || !!document.querySelector('#module_Travel,.moduleTravel');
+    if(!onTravel && !trip.confirmed && !trip.opened){
+      if(Date.now()-trip.navAt>2500){
+        trip.navAt=Date.now();
+        unsafeWindow.mrbNavigate?.('/?module=Travel',{source:'race-hometown'});
+      }
+    } else if(onTravel && !trip.confirmed){
+      if(!trip.opened && !racePromptOpen()){
+        const id=RACE_CODE_TO_ID[raceCityNameToCode(trip.city)];
+        const link=root?.querySelector('a[onclick^="onTravelData('+id+')"]');
+        if(link && link.getClientRects().length){
+          trip.opened=true;
+          try{link.click();}catch(_){trip.opened=false;}
+        }
+      } else if(trip.opened){
+        const btn=document.querySelector('.jqi button[name="jqi_state0_buttonTravel"][value="true"],.jqi button[name="jqi_state0_buttonTravel"]');
+        if(btn && !btn.disabled && btn.getClientRects().length){
+          trip.confirmed=true;
+          try{btn.click();}catch(_){trip.confirmed=false;}
+        }
+      }
+    }
+    next(homeTravelStep,1000);
+  }
+  function homeBeforeRace(){
+    if(!homeEnabled())return false;
+    if(homeTrip)return true;
+    const current=homeCurrentCity();
+    if(current===homeCity){homeHint('In hometown: '+homeCity);return false;}
+    if(!/information\.php/i.test(location.href)){
+      next(goInfo,1000);return true;
+    }
+    const raw=homeFlightTimer();
+    if(!current || !raw || homeBlocked() || Date.now()<homeRetryAt){
+      homeHint('Wacht op veilige stads- en vliegtimercontrole');
+      planInfoRecheck(5000);return true;
+    }
+    if(!/^(?:Nu|Now|Ready)$/i.test(raw)){
+      const wait=parseTimer(raw);
+      homeHint('Terug naar '+homeCity+' zodra vliegen mogelijk is: '+raw);
+      planInfoRecheck(wait>0?Math.min(wait+1000,30000):5000);
+      return true;
+    }
+    if(unsafeWindow.mrbGroupTransaction?.acquire?.('race','TRAVEL')!==true){
+      planInfoRecheck(5000);return true;
+    }
+    clearAll();clearRacePlan();
+    homeTrip={city:homeCity,until:Date.now()+45000,navAt:0,opened:false,confirmed:false};
+    raceRegistryState('TRAVEL','Hometown: '+homeCity);
+    homeHint('Terugvliegen naar '+homeCity);
+    homeTravelStep();
+    return true;
   }
 
   function raceAutoTravelToCityName(cityName){
@@ -7441,6 +7566,7 @@ try {
   }
 
   function leader_startRace(){
+    if(homeBeforeRace()) return;
     raceRegistryState('LEADER_OPEN', 'racepagina openen');
     if(!scriptAan) return;
     if (isLoggedOut()) return pauseForGate('leader_startRace: uitgelogd');
@@ -7866,6 +7992,7 @@ try {
     }
 
     const status = readRaceStatusByLabel();
+    if(homeBeforeRace()) return;
 
     if (/^(Nu|NOW|Now)$/i.test(status)){
       const existingPlan = loadRacePlan();
@@ -7904,6 +8031,7 @@ try {
   // daadwerkelijk bestaat en een geldige wake heeft ingepland/uitgevoerd.
   function unifiedRaceWake(source='unified-dispatcher'){
     if(!scriptAan || isLoggedOut()) return false;
+    if(homeTrip) return true;
 
     // Als we al op Mijn Account staan, lees de servertimer onmiddellijk opnieuw.
     if (/information\.php/i.test(location.href)){
@@ -7931,6 +8059,13 @@ try {
   let raceLocalWatchBusy = false;
 
   // ------------------ UI handlers ------------------
+  q('#raceHomeOn',block).addEventListener('change',e=>{
+    homeOn=!!e.target.checked; GM_Set('race_hometown_on_v1',homeOn);paint();
+    homeHint(homeOn?'Kies hometown; terugreis volgt vliegtimer':'Hometown uit');
+  });
+  q('#raceHomeCity',block).addEventListener('change',e=>{
+    homeCity=e.target.value;GM_Set('race_hometown_city_v1',homeCity);paint();
+  });
   block.querySelectorAll('input[name="raceRole"]').forEach(r=>{
     r.addEventListener('change', (e)=>{
       raceRole = normalizeRaceRole(e.target.value);
@@ -7987,6 +8122,7 @@ try {
 
       bootstrapRaceIdle();
     } else {
+      if(homeTrip){homeTrip=null;unsafeWindow.mrbGroupTransaction?.release?.('race','hometown gestopt');}
       raceRegistryState('OFF', 'module gestopt');
       clearAll();
       clearRacePlan();
@@ -8067,6 +8203,7 @@ try {
       bootstrapRaceIdle();
     } else {
       if (!scriptAan) return; // al uit
+      if(homeTrip){homeTrip=null;raceReleaseAction('hometown gestopt');unsafeWindow.mrbGroupTransaction?.release?.('race','hometown gestopt');}
       clearAll();
       clearRacePlan();
       scriptAan = false;
