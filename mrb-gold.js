@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST30Z RACE HOMETOWN
-// @version      6.0.0-test30Z-race-hometown
+// @name         MRB Gold NL TEST31A RACE HOMETOWN COOLDOWN
+// @version      6.0.0-test31A-race-hometown-cooldown
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -6966,6 +6966,12 @@ try {
     // Een cooldown/info-wachtmoment is geen actieve Race-transactie.
     // Geef de Core Planner daarom direct weer vrij.
     raceReleaseAction();
+    // Race-cooldown mag een eerder beschikbare hometown-vlucht niet uitstellen.
+    if(homeEnabled() && /information\.php/i.test(location.href)){
+      const city=homeCurrentCity(), raw=homeFlightTimer();
+      const flightWait=parseTimer(raw);
+      if(city && city!==homeCity && flightWait>0) waitMs=Math.min(waitMs,flightWait+1000);
+    }
     saveRacePlan({
       type: 'info',
       at: Date.now() + Math.max(0, waitMs),
@@ -7198,15 +7204,18 @@ try {
       next(goInfo,1000);return true;
     }
     const raw=homeFlightTimer();
-    if(!current || !raw || homeBlocked() || Date.now()<homeRetryAt){
-      homeHint('Wacht op veilige stads- en vliegtimercontrole');
-      planInfoRecheck(5000);return true;
+    if(!current || !raw){
+      homeHint('Stad/vliegtimer nog onbekend · Race blijft actief');
+      return false;
     }
     if(!/^(?:Nu|Now|Ready)$/i.test(raw)){
-      const wait=parseTimer(raw);
-      homeHint('Terug naar '+homeCity+' zodra vliegen mogelijk is: '+raw);
-      planInfoRecheck(wait>0?Math.min(wait+1000,30000):5000);
-      return true;
+      // Vluchtcooldown is geen Race-blokkade. Laat de gewone Race-flow door.
+      homeHint('Terug naar '+homeCity+' zodra vliegen mogelijk is: '+raw+' · Race blijft actief');
+      return false;
+    }
+    if(homeBlocked() || Date.now()<homeRetryAt){
+      homeHint('Terugreis gereed; wacht op veilige groepsactie/navigatie');
+      planInfoRecheck(5000);return true;
     }
     if(unsafeWindow.mrbGroupTransaction?.acquire?.('race','TRAVEL')!==true){
       planInfoRecheck(5000);return true;
