@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST31F HEIST SERVER CITY
-// @version      6.0.0-test31F-heist-server-city
+// @name         MRB Gold NL TEST31G RACE DRIVER CAR
+// @version      6.0.0-test31G-race-driver-car
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -7763,17 +7763,63 @@ try {
   }
 
   // ------------------ DRIVER FLOW ------------------
-  function raceIsLeaderPage(){
-    const body = String(document.body?.innerText || '').replace(/\s+/g,' ').trim();
-    if (document.querySelector('input[name="racer2"], input[name="driver"]')) return true;
-    if (raceFindGoToInvitesButton()) return true;
-    if (raceFindSendInviteButton()) return true;
-    return /je\s*kan\s*hier\s*een\s*race\s*starten|you\s*can\s*start\s*a\s*race|racer\s*2|ga\s*naar\s*uitnodigingen|go\s*to\s*invites|uitnodiging\s*versturen|send\s*invite/i.test(body);
+  function raceDriverRoot(){
+    return document.querySelector('#game_container')||document.querySelector('#game_container_wrapper, main');
   }
-
+  function raceDriverOnRacePage(){
+    const root=raceDriverRoot();
+    return !!root && (/races\.php/i.test(String(location.href||'')) || /modulerace/i.test(String(root.className||'')));
+  }
+  function raceDriverVisible(el){
+    return !!el&&!el.disabled&&!el.closest('#mrbGoldMenu,#geneoSuperMenu')&&(el.offsetParent!==null||!!el.getClientRects?.().length);
+  }
+  function raceDriverText(){
+    return String(raceDriverRoot()?.innerText||'').replace(/\s+/g,' ').trim();
+  }
+  function raceDriverFindAccept(){
+    if(!raceDriverOnRacePage())return null;
+    return [...raceDriverRoot().querySelectorAll('a,button,input[type="submit"],input[type="button"]')].find(el=>
+      raceDriverVisible(el)&&/^(?:accept|accepteer|accepteren)(?:\s+(?:(?:the|de)\s+)?(?:invitation|uitnodiging|race))?[!.]?$/i.test(raceButtonText(el))&&
+      !/travel|CityId=/i.test(String(el.getAttribute('href')||'')+' '+String(el.getAttribute('onclick')||'')))||null;
+  }
   function raceDriverHasRealCarStep(){
-    const body = String(document.body?.innerText || '').replace(/\s+/g,' ').trim();
-    return /select\s*our\s*car\s*for\s*the\s*race|selecteer\s*je\s*auto\s*voor\s*de\s*race|kies\s*je\s*auto\s*voor\s*de\s*race/i.test(body);
+    if(!raceDriverOnRacePage())return false;
+    return /(?:select|choose|pick)\s+(?:your|our|a|the)\s+car\s+(?:(?:for|to enter)\s+(?:the|this)\s+race|to\s+race)|(?:selecteer|kies)\s+(?:je|jouw|uw|een|de)\s+auto\s+(?:voor\s+(?:de|deze)\s+race|om\s+mee\s+te\s+racen|waarmee\s+je\s+wilt\s+racen)/i.test(raceDriverText());
+  }
+  function raceIsLeaderPage(){
+    if(!raceDriverOnRacePage())return false;
+    if(raceDriverFindAccept()||raceDriverHasRealCarStep()||alreadyAcceptedMsg(raceDriverText()))return false;
+    const root=raceDriverRoot(),body=raceDriverText();
+    if([...root.querySelectorAll('input[name="racer2"],input[name="driver"]')].some(raceDriverVisible))return true;
+    return /je\s*kan\s*hier\s*een\s*race\s*starten|you\s*can\s*start\s*a\s*race|please\s+fill\s+in\s+the\s+names/i.test(body);
+  }
+  function raceDriverCarControls(){
+    if(!raceDriverHasRealCarStep())return null;
+    const root=raceDriverRoot();
+    const selects=[...root.querySelectorAll('select')].filter(el=>raceDriverVisible(el)&&el.options?.length);
+    const car=selects.find(el=>/car|auto|vehicle/i.test(String(el.name||'')+' '+String(el.id||'')))||(selects.length===1?selects[0]:null);
+    const radio=[...root.querySelectorAll('input[type="radio"]')].filter(el=>raceDriverVisible(el)&&/car|auto|vehicle/i.test(String(el.name||'')+' '+String(el.id||'')));
+    const input=car||radio.find(el=>el.checked)||radio[0];
+    if(!input)return null;
+    const area=input.form||input.closest('form')||root;
+    const buttons=[...area.querySelectorAll('button,input[type="submit"],input[type="button"],input[type="image"]')].filter(raceDriverVisible);
+    const submit=buttons.find(el=>/^(?:ga|go|ok|select(?: car)?|selecteer(?: auto)?|kies(?: auto)?|ready|gereed|bevestig(?:en)?|submit|race)[!.]?$/i.test(raceButtonText(el)))||
+      (buttons.filter(el=>/^(submit|image)$/i.test(String(el.type||''))).length===1?buttons.find(el=>/^(submit|image)$/i.test(String(el.type||''))):null);
+    return submit?{input,car,submit}:null;
+  }
+  function raceDriverChooseCar(c){
+    if(c.car){
+      const opts=[...c.car.options],opt=opts.find(o=>!o.disabled&&(/willekeurige auto|random car/i.test(o.textContent||'')||(!/^(?:-|0|select|choose|kies|maak|geen|none)?$/i.test(String(o.value||'').trim())&&!/^(?:select|choose|kies|maak een keuze|geen auto|no car)/i.test(String(o.textContent||'').trim()))));
+      if(!opt)return false;
+      if(c.car.value!==opt.value){
+        c.car.value=opt.value;
+        c.car.dispatchEvent(new Event('input',{bubbles:true}));
+        c.car.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+      return c.car.value===opt.value;
+    }
+    if(!c.input.checked)c.input.click();
+    return c.input.checked===true;
   }
 
   function raceDriverLeaveLeaderPage(reason='Leider-pagina gedetecteerd'){
@@ -7789,7 +7835,7 @@ try {
   }
 
   function raceDriverRecoverCancelledInvite(reason='oude Race-uitnodiging verdwenen'){
-    clearDriverReadySince();
+    clearDriverReadyExit();
     driverAcceptedWatch = false;
     driverAcceptedMisses = 0;
     clearRacePlan();
@@ -7815,14 +7861,17 @@ try {
     next(slave_acceptLoop, randomDelay(1500,3000));
   }
 
-  function slave_acceptLoop(){
+  function slave_acceptLoop(pageAttempt=0){
     raceRegistryState('DRIVER_ACCEPT', 'uitnodiging accepteren');
-    if(!scriptAan) return;
+    if(!scriptAan || raceRole!=='slave') return;
     if (isLoggedOut()) return pauseForGate('slave_acceptLoop: uitgelogd');
-    const $ = $jq();
-    if(!$){ next(slave_acceptLoop, 400); return; }
-
-    const body = document.body.innerText || '';
+    if(unsafeWindow.mrbManualControl?.isPaused?.()){next(slave_acceptLoop,1000);return;}
+    if(!raceDriverOnRacePage()){
+      if(pageAttempt<5)next(()=>slave_acceptLoop(pageAttempt+1),1000);
+      else next(goInfo,1500);
+      return;
+    }
+    const body = raceDriverText();
 
     // Harde rolscheiding: een Driver mag nooit de Leider-pagina bedienen.
     if (raceIsLeaderPage()){
@@ -7865,12 +7914,12 @@ try {
       return;
     }
 
-    const accept = $('a').filter(function(){ return /(Accepteer|Accept)/i.test($(this).text()); });
-    if (accept.length){
+    const accept = raceDriverFindAccept();
+    if (accept){
       driverAcceptedWatch = true;
       driverAcceptedMisses = 0;
-      accept[0].click();
-      next(slave_selectCar, actionDelay());
+      raceSafeClick(accept);
+      next(slave_selectCar, 1500);
       return;
     }
 
@@ -7907,62 +7956,47 @@ try {
     }, randomDelay(5000,10000));
   }
 
-  function slave_selectCar(){
-    raceRegistryState('DRIVER_CAR', 'auto selecteren');
-    if(!scriptAan) return;
+  function slave_selectCar(attempt=0){
+    if(!scriptAan || raceRole!=='slave')return;
     if (isLoggedOut()) return pauseForGate('slave_selectCar: uitgelogd');
-
-    const body = document.body?.innerText || '';
-
-    // Tweede guard voor reeds geplande callbacks: ook hier mag de Driver nooit
-    // een Leider-formulier of de algemene race-auto selecteren.
-    if (raceIsLeaderPage()){
-      raceDriverLeaveLeaderPage('Oude Driver-callback geblokkeerd op Leider-pagina');
-      return;
+    if(unsafeWindow.mrbManualControl?.isPaused?.()){next(()=>slave_selectCar(attempt),1000);return;}
+    raceRegistryState('DRIVER_CAR','auto selecteren');
+    const body=raceDriverText();
+    if(alreadyAcceptedMsg(body)||isTired(body)){slave_acceptLoop();return;}
+    if(raceDriverOnRacePage()&&handleSlaveTravelToRaceCity())return;
+    if(raceIsLeaderPage()){raceDriverLeaveLeaderPage('Driver ziet geen uitnodiging meer');return;}
+    const controls=raceDriverCarControls();
+    if(!controls || !raceDriverChooseCar(controls)){
+      if(attempt>=8){raceDriverRecoverCancelledInvite('Autoformulier niet gevonden of geen geldige auto');return;}
+      raceRegistryState('DRIVER_CAR','wacht op autoformulier / geldige auto');
+      next(()=>slave_selectCar(attempt+1),1000);return;
     }
-
-    const onSelectCar = raceDriverHasRealCarStep();
-
-    if (onSelectCar){
-      raceSelectFirstAvailableCar();
-
-      const submit = Array.from(document.querySelectorAll('input[type="submit"], input[type="button"], button[type="submit"], button'))
-        .find(b => /^(ga|go)$/i.test(String(b.value || b.textContent || '').trim()) || /select|ready|race|kies|bevestig|submit/i.test((b.value || b.textContent || '')))
-        || document.querySelector('input[type="submit"], input[type="button"], button[type="submit"], button');
-
-      if (submit){
-        const form = submit.form || submit.closest('form');
-        next(()=>{
-          if(!scriptAan) return;
-          raceSelectFirstAvailableCar();
-          try{ submit.focus(); }catch{}
-          let submitted = false;
-          try{
-            if (form && typeof form.requestSubmit === 'function'){
-              form.requestSubmit(submit);
-              submitted = true;
-            }
-          }catch{}
-          if (!submitted){
-            try{ submit.click(); submitted = true; }catch{}
-          }
-          if (!submitted && form){
-            try{ form.submit(); submitted = true; }catch{}
-          }
-
-          driverAcceptedWatch = true;
-          driverAcceptedMisses = 0;
-          // Zet direct ook de onafhankelijke hard-exit klaar. Zodra de bevestigingspagina
-          // zichtbaar is, kan geen andere Race-callback deze terugkeer meer blokkeren.
-          driverReadyHardExit('Auto bevestigd; Driver verlaat Race altijd naar Mijn Account');
-          // De onafhankelijke Driver-exit hierboven is nu de enige eigenaar van deze
-          // terugkeer. Daardoor kan een andere Race-callback hem niet meer annuleren.
-        }, actionDelay());
-        return;
+    next(()=>{
+      if(!scriptAan||raceRole!=='slave')return;
+      if(isLoggedOut())return pauseForGate('Race Driver: uitgelogd voor auto-inzet');
+      if(unsafeWindow.mrbManualControl?.isPaused?.()){next(()=>slave_selectCar(attempt),1000);return;}
+      const live=raceDriverCarControls();
+      if(!live||!raceDriverChooseCar(live)||!live.submit.isConnected){
+        if(attempt>=8){raceDriverRecoverCancelledInvite('Autoformulier bleef wijzigen');return;}
+        next(()=>slave_selectCar(attempt+1),1000);return;
       }
-    }
-
-    next(slave_selectCar, randomDelay(5000,10000));
+      if(!raceSafeClick(live.submit)){
+        if(attempt>=8){raceDriverRecoverCancelledInvite('Auto kon niet worden bevestigd');return;}
+        next(()=>slave_selectCar(attempt+1),1000);return;
+      }
+      driverAcceptedWatch=true;driverAcceptedMisses=0;
+      raceRegistryState('DRIVER_CAR','auto verzonden; wacht op serverbevestiging');
+      let checks=0;
+      function verify(){
+        if(!scriptAan||raceRole!=='slave')return;
+        if(isLoggedOut())return pauseForGate('Race Driver: uitgelogd bij bevestiging');
+        const text=raceDriverText();
+        if(alreadyAcceptedMsg(text)||isTired(text)){slave_acceptLoop();return;}
+        if(++checks>=12){raceDriverRecoverCancelledInvite('Auto-inzet nog niet bevestigd; race opnieuw controleren');return;}
+        next(verify,1000);
+      }
+      next(verify,1000);
+    },1000);
   }
 
   // ------------------ AVAILABILITY (gedeeld) ------------------
@@ -8127,22 +8161,9 @@ try {
       clearAll();
       clearRacePlan(); // echte nieuwe start = opnieuw 1x info-sync
 
-      const $ = $jq && $jq();
-      if (raceRole === 'slave' && $) {
-        if (raceIsLeaderPage()) {
-          raceDriverLeaveLeaderPage('Start geblokkeerd op Leider-pagina');
-          return;
-        }
-        if (raceDriverHasRealCarStep()) {
-          slave_selectCar();
-          return;
-        }
-        const accept = $('a').filter(function(){ return /(Accepteer|Accept)/i.test($(this).text()); });
-        if (accept.length) {
-          accept[0].click();
-          next(slave_selectCar, randomDelay(1500,4000));
-          return;
-        }
+      if(raceRole==='slave' && raceDriverOnRacePage() && (raceDriverHasRealCarStep()||raceDriverFindAccept())){
+        slave_acceptLoop();
+        return;
       }
 
       bootstrapRaceIdle();
@@ -8211,18 +8232,9 @@ try {
       clearAll();
       clearRacePlan(); // master start = opnieuw 1x info-sync
 
-      const $ = $jq && $jq();
-      if (raceRole === 'slave' && $) {
-        if ($('#game_container:contains("Select our car for the race")').length) {
-          slave_selectCar();
-          return;
-        }
-        const accept = $('a').filter(function(){ return /(Accepteer|Accept)/i.test($(this).text()); });
-        if (accept.length) {
-          accept[0].click();
-          next(slave_selectCar, randomDelay(1500,4000));
-          return;
-        }
+      if(raceRole==='slave' && raceDriverOnRacePage() && (raceDriverHasRealCarStep()||raceDriverFindAccept())){
+        slave_acceptLoop();
+        return;
       }
 
       bootstrapRaceIdle();
