@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST31C BOOZEN BUYOUT
-// @version      6.0.0-test31C-boozen-buyout
+// @name         MRB Gold NL TEST31D BOOZEN TRADE RECOVERY
+// @version      6.0.0-test31D-boozen-trade-recovery
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -8334,6 +8334,8 @@ try {
   let busy = false;
   let loopTimer = null;
   let waitingJail = false;
+  let detail = "Gereed";
+  let lastNavAt = 0;
   let buyout = GM_Get(K_BUYOUT,GM_Get('cc_buyout',false))===true;
   GM_Set(K_BUYOUT,buyout);
   let formRecoveryPromise = null;
@@ -8394,7 +8396,7 @@ try {
     const bailBox=q('#cdbBuyout',block);
     if(bailBox)bailBox.checked=buyout;
     const jailStatus=q('#cdbJailStatus',block);
-    if(jailStatus)jailStatus.textContent=on&&waitingJail?(buyout?'Gevangenis: uitkopen':'Gevangenis: wachten · controle elke 5 sec'):'';
+    if(jailStatus)jailStatus.textContent=on?(waitingJail?(buyout?'Gevangenis: uitkopen':'Gevangenis: wachten · controle elke 5 sec'):detail):'';
 
     if (st) st.innerHTML = on
       ? '<span class="ok">✅ Actief</span>'
@@ -8429,60 +8431,45 @@ try {
            !!document.querySelector('form[action="smuggling.php"], form[action*="smuggling.php"]');
   }
 
+  function setDetail(msg){detail=msg;ui();}
+  function blockedReason(){
+    if(!on)return 'Gestopt';
+    if(unsafeWindow.mrbManualControl?.isPaused?.())return 'Handmatige pauze · klik Hervat nu of wacht';
+    if(unsafeWindow.mrbSessionSafeMode?.active?.() || (typeof gm_isGateVisible==='function' && gm_isGateVisible()))return 'Sessie-/beveiligingspauze';
+    if(unsafeWindow.mrbServerBackoff?.active?.())return 'Serverpauze';
+    return '';
+  }
+  function findTradeSubmit(form=findForm()){
+    if(!form)return null;
+    const controls=[...form.querySelectorAll('button,input[type="button"],input[type="submit"],input[type="image"],a[onclick],a.button,a.btn')];
+    return controls.find(el=>!el.disabled && el.getAttribute('aria-disabled')!=='true' &&
+      /koop\s*\/?\s*verkoop|buy\s*\/?\s*sell|\bkopen\b|\bverkopen\b/i.test([el.value,el.textContent,el.title,el.alt,el.name].filter(Boolean).join(' ')))||null;
+  }
   function hasSmugglingForm(){
-    const root = document.querySelector('#game_container') || document.body;
-    return !!(
-      root.querySelector('input[name="rum"]') &&
-      root.querySelector('input[name="cocaine"]') &&
-      (
-        root.querySelector('input[type="submit"][value="Koop/Verkoop"]') ||
-        root.querySelector('input[type="submit"][value="Buy/Sell"]') ||
-        Array.from(root.querySelectorAll('input[type="submit"], button[type="submit"], button'))
-          .some(b => /Koop\/Verkoop|Buy\/Sell|Kopen|Verkopen/i.test(String(b.value || b.textContent || '')))
-      )
-    );
+    const form=findForm();
+    return !!(form && form.querySelector('input[name="rum"]') && form.querySelector('input[name="cocaine"]') && findTradeSubmit(form));
   }
-
-  function goSmugglingPage(){
-    return unsafeWindow.mrbNavigate?.('/smuggling.php',{source:'boozen'}) === true;
+  function goSmugglingPage(recover=false){
+    if(blockedReason() || Date.now()-lastNavAt<3000)return false;
+    lastNavAt=Date.now();
+    return unsafeWindow.mrbNavigate?.('/smuggling.php',{source:'boozen',sameRouteRecovery:recover})===true;
   }
-
-  // TEST19F: een buyout/transactieresultaat kan dezelfde /smuggling.php-route
-  // behouden terwijl het echte formulier ontbreekt. Geen omweg via Mijn Account:
-  // de centrale navigator krijgt voor precies deze situatie een expliciete
-  // same-route recovery en blijft daarmee de enige navigation owner.
   async function ensureSmugglingForm(timeoutMs=6500){
-    if (hasSmugglingForm()) return true;
-    if (formRecoveryPromise) return formRecoveryPromise;
-
-    formRecoveryPromise = (async()=>{
-      if (unsafeWindow.mrbJailBuyoutControl?.isJailed?.()) return false;
-
-      const sameRoute = /smuggling\.php/i.test(String(location.href || ''));
-      if (sameRoute && !hasSmugglingForm()) {
-        try {
-          unsafeWindow.mrbNavigate?.('/smuggling.php',{
-            source:'boozen-result-recovery',
-            sameRouteRecovery:true
-          });
-        } catch(_) {}
-      } else {
-        goSmugglingPage();
+    if(blockedReason() || isJailed())return false;
+    if(hasSmugglingForm())return true;
+    if(formRecoveryPromise)return formRecoveryPromise;
+    formRecoveryPromise=(async()=>{
+      setDetail('Smokkelen-pagina openen / wachten op formulier');
+      goSmugglingPage(onSmugglingPage());
+      const started=Date.now();
+      while(Date.now()-started<timeoutMs){
+        await sleep(250);
+        if(blockedReason() || isJailed())return false;
+        if(hasSmugglingForm())return true;
       }
-
-      const started = Date.now();
-      while (Date.now() - started < timeoutMs) {
-        await sleep(200);
-        if (unsafeWindow.mrbSessionSafeMode?.active?.()) return false;
-        if (unsafeWindow.mrbJailBuyoutControl?.isJailed?.()) return false;
-        if (hasSmugglingForm()) return true;
-        // Een hogere-prioriteitsmodule mag de pagina overnemen. In dat geval
-        // stopt deze transactie schoon; de bestaande hoofdloop probeert later opnieuw.
-        if (!/smuggling\.php/i.test(String(location.href || '')) && !onSmugglingPage()) return false;
-      }
+      setDetail('Formulier nog niet beschikbaar · nieuwe controle');
       return false;
-    })().finally(()=>{ formRecoveryPromise = null; });
-
+    })().finally(()=>{formRecoveryPromise=null;});
     return formRecoveryPromise;
   }
 
@@ -8519,10 +8506,13 @@ try {
   }
 
   function findForm(){
-    return document.querySelector('form[action="smuggling.php"], form[action*="smuggling.php"]')
-        || document.querySelector('input[name="rum"]')?.closest('form')
-        || document.querySelector('input[name="cocaine"]')?.closest('form')
-        || null;
+    const root=document.querySelector('#game_container');
+    if(!root)return null;
+    const rum=root.querySelector('input[name="rum"]'),coke=root.querySelector('input[name="cocaine"]');
+    if(!rum || !coke)return null;
+    const form=rum.closest('form');
+    if(form && form.contains(coke))return form;
+    return null;
   }
 
   function setTradeMode(name, value){
@@ -8625,39 +8615,21 @@ try {
   }
 
   function clickKoopVerkoop(){
-    if (!on || isJailed() || unsafeWindow.mrbSessionSafeMode?.active?.()) return false;
-    const form = findForm();
-    if (!form || !onSmugglingPage()) return false;
-    const root = form;
-
-    const btn =
-      root.querySelector('input[type="submit"][value="Koop/Verkoop"]') ||
-      Array.from(root.querySelectorAll('button, input[type="button"], input[type="submit"]'))
-        .find(b => /Koop\/Verkoop|Buy\/Sell|Kopen|Verkopen/i.test(String(b.value || b.textContent || '')));
-
-    if (!btn || btn.disabled) return false;
-
-    try { btn.focus(); } catch {}
-
-    try {
-      btn.click();
-      return true;
-    } catch {}
-
-    try {
-      btn.dispatchEvent(new MouseEvent('mousedown', { bubbles:true, cancelable:true, view:window }));
-      btn.dispatchEvent(new MouseEvent('mouseup',   { bubbles:true, cancelable:true, view:window }));
-      btn.dispatchEvent(new MouseEvent('click',     { bubbles:true, cancelable:true, view:window }));
-      return true;
-    } catch {}
-
-    return false;
+    const reason=blockedReason();
+    if(reason){setDetail(reason);return false;}
+    if(isJailed()){setDetail('Gevangenis · wachten');return false;}
+    const form=findForm();
+    const btn=findTradeSubmit(form);
+    if(!form || !btn){setDetail('Koop/Verkoop-knop ontbreekt of is uitgeschakeld');return false;}
+    if(!btn.isConnected){setDetail('Formulier vervangen · opnieuw controleren');return false;}
+    try { btn.click();setDetail('Koop/Verkoop geklikt · wacht op resultaat');return true; }
+    catch(e){setDetail('Koop/Verkoop-klik mislukt');return false;}
   }
 
   function scheduleLoop(ms){
     if(loopTimer!==null)mrbClearTimeout(loopTimer);
     loopTimer=null;
-    if(on)loopTimer=mrbSetTimeout(()=>{loopTimer=null;loop();},ms);
+    if(on)loopTimer=mrbSetTimeout(function boozenWake(){loopTimer=null;return loop();},ms);
   }
   function isJailed(){return unsafeWindow.mrbJailBuyoutControl?.isJailed?.()===true;}
   // Een idle Crimes/Cars mag een door Boozen getoonde gevangenispagina
@@ -8670,6 +8642,8 @@ try {
     busy = true;
 
     try {
+      const blocked=blockedReason();
+      if(blocked){setDetail(blocked);return;}
       // Gedeelde jail-controller: pas verder wanneer de server echt vrij meldt.
       if (isJailed()) {
         waitingJail=true;ui();
@@ -8680,14 +8654,14 @@ try {
              !unsafeWindow.mrbSessionSafeMode?.active?.() &&
              !unsafeWindow.mrbServerBackoff?.active?.() &&
              !unsafeWindow.mrbGroupTransaction?.active?.()){
-            unsafeWindow.mrbNavigate?.('/smuggling.php',{source:'boozen-jail-check',sameRouteRecovery:true});
+            goSmugglingPage(true);
           }
           return;
         }
         const jr = await unsafeWindow.mrbJailBuyoutControl.ensureFree('boozen');
         if (!jr?.free || !on) return;
       }
-      waitingJail=false;ui();
+      waitingJail=false;setDetail('Smokkelen controleren');
 
       // Na jail/resultaat kan de URL nog smuggling zijn terwijl het formulier weg is.
       // Een transactie bezit daarom precies een formulier-herstelpoging.
@@ -8699,10 +8673,8 @@ try {
       // Daardoor ontstaat altijd genoeg pocketruimte voor de daaropvolgende koop.
       if (inventory.some(item => item.unit > 0)) {
         const preparedSell = prepareSellAll(inventory);
-        if (!preparedSell) return;
+        if (!preparedSell){setDetail('Verkoop niet voorbereid');return;}
         await sleep(shortInputDelay());
-        if(unsafeWindow.mrbManualControl?.isPaused?.() || unsafeWindow.mrbSessionSafeMode?.active?.()) return;
-
         const beforeSellMoney = readDashboardMoney();
         if (!clickKoopVerkoop()) return;
         await sleep(shortSettle());
@@ -8721,9 +8693,8 @@ try {
       }
 
       // Pocket is nu leeg: koop de ingestelde Rum/Cocaine-doelvoorraad.
-      if (!prepareBuyTargets()) return;
+      if (!prepareBuyTargets()){setDetail('Koop niet voorbereid');return;}
       await sleep(shortInputDelay());
-      if(unsafeWindow.mrbManualControl?.isPaused?.() || unsafeWindow.mrbSessionSafeMode?.active?.()) return;
       if (!clickKoopVerkoop()) return;
       await sleep(shortSettle());
 
@@ -8766,7 +8737,7 @@ try {
       forceSmuggling = !!forceBox.checked;
       GM_Set(K_FORCE, forceSmuggling);
       ui();
-      if (on && forceSmuggling && !onSmugglingPage() && !isJailed()) goSmugglingPage();
+      if(on && forceSmuggling && !busy)scheduleLoop(0);
     });
   }
 
@@ -8781,9 +8752,9 @@ try {
     inp.addEventListener('change', saveAmounts);
   });
 
+  unsafeWindow.mrbBoozenDiag=()=>({on,forceSmuggling,buyout,busy,waitingJail,detail,blocked:blockedReason(),jailed:isJailed(),form:!!findForm(),submit:!!findTradeSubmit(),href:String(location.href)});
   ui();
   if (on) {
-    if (forceSmuggling && !onSmugglingPage() && !isJailed()) goSmugglingPage();
     scheduleLoop(1200);
   }
 })();
