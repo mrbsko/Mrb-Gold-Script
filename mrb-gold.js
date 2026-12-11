@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST31D BOOZEN TRADE RECOVERY
-// @version      6.0.0-test31D-boozen-trade-recovery
+// @name         MRB Gold NL TEST31E HEIST NEXT CITY
+// @version      6.0.0-test31E-heist-next-city
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -16312,6 +16312,10 @@ paint();
   const K_ROLE='mrb_heist_integrated_role';
   const K_STATUS='mrb_heist_integrated_status';
   const K_CITIES='mrb_heist_p1_leader_cities';
+  // Read-only forecast: never used by the actual travel/Heist selection.
+  const K_PREVIEW_LIST='mrb_heist_preview_list_v1';
+  const K_PREVIEW_USED='mrb_heist_preview_used_v1';
+  const K_PREVIEW_START='mrb_heist_preview_start_v1';
   const K_DRIVER='race_partner_name';
   const K_MIG='mrb_heist_560_com_clean_done';
   const K_INVITE_PENDING='mrb_heist_5812_invite_pending';
@@ -16433,6 +16437,7 @@ paint();
   function hardStopHeistCooldown(raw,source='server'){
     const wait=parseTimer(raw);
     if(!(wait>0))return false;
+    confirmPreviewStart();
     phase='cooldown';
     try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist servercooldown');}catch(_){}
     acceptChecks=0;
@@ -16477,6 +16482,50 @@ paint();
     const m=bg.match(/backgrounds\/(detroit|chicago|newyork|lasvegas|philadelphia|baltimore|corleone|palermo)\.jpg/i);
     return m?({detroit:'Detroit',chicago:'Chicago',newyork:'New York',lasvegas:'Las Vegas',philadelphia:'Philadelphia',baltimore:'Baltimore',corleone:'Corleone',palermo:'Palermo'})[m[1].toLowerCase()]:'Onbekend';
   }
+  function previewRead(key,fallback){
+    try{const raw=get(key,fallback);return typeof raw==='string'?JSON.parse(raw):raw;}catch(_){return fallback;}
+  }
+  function rememberPreviewList(){
+    if(role()!=='leader'||!onGroup())return;
+    const t=heistVisibleText();
+    const m=t.match(/(?:You might want to try your luck in|Je kunt je geluk proberen in)\s*[:\-]?\s*([^|]+?)(?=(?:Georganiseerde Misdaad|Mega OC|Overval een zaak|$))/i);
+    if(!m)return;
+    const list=CITIES.filter(c=>new RegExp('\\b'+c.replace(' ','\\s+')+'\\b','i').test(m[1]));
+    if(list.length)set(K_PREVIEW_LIST,{list,at:Date.now()});
+  }
+  function rememberPreviewStart(){
+    if(role()!=='leader')return;
+    const city=currentCity();
+    if(CITIES.includes(city))set(K_PREVIEW_START,{city,at:Date.now()});
+  }
+  function confirmPreviewStart(){
+    if(role()!=='leader')return;
+    const pending=previewRead(K_PREVIEW_START,null);
+    if(!pending)return;
+    if(CITIES.includes(pending.city)&&Date.now()-Number(pending.at||0)<30*60*1000){
+      const used=previewRead(K_PREVIEW_USED,{})||{};
+      used[pending.city]=Date.now();
+      set(K_PREVIEW_USED,used);
+    }
+    set(K_PREVIEW_START,null);
+  }
+  function nextHeistPreview(){
+    const allowed=citySettings();
+    if(travelTarget && allowed[travelTarget])return 'Reisdoel: '+travelTarget;
+    const enabledCities=CITIES.filter(c=>allowed[c]);
+    if(!enabledCities.length)return 'Volgende stad: geen steden aangevinkt';
+    const now=Date.now(), snap=previewRead(K_PREVIEW_LIST,null), used=previewRead(K_PREVIEW_USED,{})||{};
+    const recent=c=>Number(used[c]||0)>now-86400000;
+    const fresh=snap&&Array.isArray(snap.list)&&Number(snap.at||0)>now-86400000;
+    const hasUsed=enabledCities.some(recent);
+    if(!fresh&&!hasUsed)return 'Volgende stad: nog niet bekend';
+    const list=enabledCities.filter(c=>(!fresh||snap.list.includes(c))&&!recent(c));
+    if(!list.length)return 'Volgende stad: nieuwe servercontrole nodig';
+    const cur=currentCity();
+    const city=list.includes(cur)?cur:list[0];
+    return 'Verwachte volgende stad: '+city+' (nog te controleren)';
+  }
+
   function availableCities(){
     const t=text();
     const m=t.match(/(?:You might want to try your luck in|Je kunt je geluk proberen in)\s*[:\-]?\s*([^|]+?)(?=(?:Georganiseerde Misdaad|Mega OC|Overval een zaak|$))/i);
@@ -16570,7 +16619,7 @@ paint();
     const raw=readHeistTimer();
     if(!raw){phase='wait_timer';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heisttimer niet gevonden');}catch(_){}status('Heisttimer niet gevonden; over 15 sec opnieuw');next(checkAvailability,15000);return;}
     const wait=parseTimer(raw);
-    if(wait>0){phase='cooldown';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist cooldown');}catch(_){}setInvitePending(false);status(`Heist cooldown: ${raw}`);next(goInfo,wait+rand(5000,15000));return;}
+    if(wait>0){confirmPreviewStart();phase='cooldown';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist cooldown');}catch(_){}setInvitePending(false);status(`Heist cooldown: ${raw}`);next(goInfo,wait+rand(5000,15000));return;}
     if(!/^(Nu|Now|Ready)$/i.test(raw)){phase='wait_timer';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist niet runnable');}catch(_){}status(`Heiststatus: ${raw}`);next(checkAvailability,10000);return;}
     if(role()==='leader'){
       try{unsafeWindow.mrbGroupTransaction?.acquire?.('heist','READY');}catch(_){}
@@ -16651,7 +16700,7 @@ paint();
       const raw=readHeistTimer();
       if(raw){
         const wait=parseTimer(raw);
-        if(wait>0){setInvitePending(false);phase='cooldown';status(`Heist start geannuleerd · cooldown: ${raw}`);next(goInfo,wait+rand(5000,15000));return;}
+        if(wait>0){confirmPreviewStart();setInvitePending(false);phase='cooldown';status(`Heist start geannuleerd · cooldown: ${raw}`);next(goInfo,wait+rand(5000,15000));return;}
         if(!/^(Nu|Now|Ready)$/i.test(raw)){status(`Heist start wacht op geldige timerstatus: ${raw}`);next(goInfo,10000);return;}
       }
     }
@@ -16659,6 +16708,7 @@ paint();
   }
   function inspectLeaderGroup(initial=false){
     if(!enabled()||role()!=='leader')return;
+    rememberPreviewList();
 
     // TEST30O: server-side Driver-ready is de beslissende handoff. Als GroupCrimes
     // de finale Start Heist-knop al toont, start de Leider direct. Deze check moet
@@ -16671,7 +16721,7 @@ paint();
         setInvitePending(false);
         phase='starting';
         status('Driver gereed · Heist direct starten');
-        readyStart.click();
+        rememberPreviewStart();readyStart.click();
         phase='started';
         next(()=>inspectLeaderGroup(false),rand(5000,8000));
         return;
@@ -16702,7 +16752,7 @@ paint();
     const transfer=transferLink();
     if(transfer){setInvitePending(false);status(`Heist winst versturen naar ${driverName()}`);transfer.click();next(goInfo,rand(5000,10000));return;}
     const start=finalStart();
-    if(start){setInvitePending(false);status('Driver gereed · Heist starten');start.click();phase='started';next(()=>inspectLeaderGroup(false),rand(5000,8000));return;}
+    if(start){setInvitePending(false);status('Driver gereed · Heist starten');rememberPreviewStart();start.click();phase='started';next(()=>inspectLeaderGroup(false),rand(5000,8000));return;}
     if(/Wanna kick him out for his lazy behaviour|wachten op.*(?:driver|bestuurder)|driver.*(?:accepted|geaccepteerd)|verwijder(?:en|d)?\s+als\s+bestuurder|remove.*driver|huidige\s+bestuurder/i.test(text())){phase='waiting';scheduleLeaderCheck();return;}
     // Controleer de Leider-stad vóórdat "Leid een heist" mag worden geopend.
     // Voorheen stond deze controle pas na groupLeadLink(), waardoor een
@@ -16877,9 +16927,9 @@ paint();
     if(!root){mrbSetTimeout(syncMenu,500);return;}
     const block=document.createElement('div');block.className='gm-block';block.dataset.id='02-heist-rebuild';block.id='mrb-heist-integrated-block';
     const cs=citySettings();
-    block.innerHTML=`<div class="gm-block-header"><div class="gm-block-title">Heist</div><div class="gm-block-tools"><button class="gm-min">↧</button></div></div><div class="gm-block-body"><div class="gm-row" style="align-items:center;gap:8px"><button data-heist-toggle class="gm-btn">Start</button><div data-heist-state class="gm-status" style="margin:0">Uit</div></div><div style="margin-top:6px"><label><input type="radio" name="mrb-heist-role" value="leader"> Leider</label> <label><input type="radio" name="mrb-heist-role" value="driver"> Driver</label></div><div style="margin-top:6px;font-size:11px"><b>Driver:</b> <span data-heist-driver>-</span></div><div data-heist-status style="margin-top:5px;font-size:11px;color:#d8c98f">Gestopt</div><div data-heist-cities-wrap style="margin-top:7px;border-top:1px solid rgba(255,214,102,.16);padding-top:6px"><b style="font-size:11px">Leider: steden gebruiken</b><div style="margin-top:3px">${CITIES.map(c=>`<label style="display:inline-flex;align-items:center;gap:4px;width:47%;margin:2px 0"><input type="checkbox" data-heist-city="${c}" ${cs[c]?'checked':''}> ${c}</label>`).join('')}</div></div></div>`;
+    block.innerHTML=`<div class="gm-block-header"><div class="gm-block-title">Heist</div><div class="gm-block-tools"><button class="gm-min">↧</button></div></div><div class="gm-block-body"><div class="gm-row" style="align-items:center;gap:8px"><button data-heist-toggle class="gm-btn">Start</button><div data-heist-state class="gm-status" style="margin:0">Uit</div></div><div style="margin-top:6px"><label><input type="radio" name="mrb-heist-role" value="leader"> Leider</label> <label><input type="radio" name="mrb-heist-role" value="driver"> Driver</label></div><div style="margin-top:6px;font-size:11px"><b>Driver:</b> <span data-heist-driver>-</span></div><div data-heist-status style="margin-top:5px;font-size:11px;color:#d8c98f">Gestopt</div><div data-heist-preview style="margin-top:4px;font-size:11px;color:#d8c98f"></div><div data-heist-cities-wrap style="margin-top:7px;border-top:1px solid rgba(255,214,102,.16);padding-top:6px"><b style="font-size:11px">Leider: steden gebruiken</b><div style="margin-top:3px">${CITIES.map(c=>`<label style="display:inline-flex;align-items:center;gap:4px;width:47%;margin:2px 0"><input type="checkbox" data-heist-city="${c}" ${cs[c]?'checked':''}> ${c}</label>`).join('')}</div></div></div>`;
     root.appendChild(block);
-    const render=()=>{const on=enabled(),r=role();block.querySelector('[data-heist-toggle]').textContent=on?'Stop':'Start';block.querySelector('[data-heist-state]').textContent=on?`Actief · ${r==='leader'?'Leider':'Driver'}`:'Uit';block.querySelector('[data-heist-driver]').textContent=driverName();block.querySelector('[data-heist-status]').textContent=on?String(get(K_STATUS,'Wachten op controle')):'Gestopt';block.querySelector('[data-heist-cities-wrap]').style.display=r==='leader'?'block':'none';block.classList.toggle('gm-block-active',on);block.querySelectorAll('input[name="mrb-heist-role"]').forEach(x=>x.checked=x.value===r);};
+    const render=()=>{const on=enabled(),r=role();block.querySelector('[data-heist-toggle]').textContent=on?'Stop':'Start';block.querySelector('[data-heist-state]').textContent=on?`Actief · ${r==='leader'?'Leider':'Driver'}`:'Uit';block.querySelector('[data-heist-driver]').textContent=driverName();block.querySelector('[data-heist-status]').textContent=on?String(get(K_STATUS,'Wachten op controle')):'Gestopt';const preview=block.querySelector('[data-heist-preview]');preview.textContent=on&&r==='leader'&&(/cooldown/i.test(String(get(K_STATUS,'')))||phase==='cooldown'||travelTarget)?nextHeistPreview():'';preview.style.display=preview.textContent?'':'none';block.querySelector('[data-heist-cities-wrap]').style.display=r==='leader'?'block':'none';block.classList.toggle('gm-block-active',on);block.querySelectorAll('input[name="mrb-heist-role"]').forEach(x=>x.checked=x.value===r);};
     block.querySelector('.gm-min').onclick=()=>block.classList.toggle('gm-collapsed');
     function setEnabled(on){
       on=on===true;
