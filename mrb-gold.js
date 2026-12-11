@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST31B BG CUSTOM SAVE
-// @version      6.0.0-test31B-bg-custom-save
+// @name         MRB Gold NL TEST31C BOOZEN BUYOUT
+// @version      6.0.0-test31C-boozen-buyout
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -8271,7 +8271,12 @@ try {
   let activePromise = null;
 
   const sleep = (ms) => new Promise(r => mrbSetTimeout(r, ms));
-  const enabled = () => { try { return GM_Get(BUYOUT_KEY, false) === true; } catch(_) { return false; } };
+  const enabled = (source='module') => {
+    try {
+      if(source==='boozen')return GM_Get('cdBoozenScriptAan',false)===true && GM_Get('cdBoozenBuyout',GM_Get(BUYOUT_KEY,false))===true;
+      return GM_Get(BUYOUT_KEY,false)===true;
+    } catch(_) { return false; }
+  };
   const root = () => document.querySelector('#game_container') || document.body;
   const button = () => root()?.querySelector('form[action="/iminjail.php"] input[type="submit"][name="buymeout"], input[type="submit"][name="buymeout"]') || null;
   const jailed = () => {
@@ -8283,12 +8288,12 @@ try {
   };
 
   async function run(source='module'){
-    if (!enabled()) return {free:!jailed(), handled:false, reason:'buyout-disabled'};
+    if (!enabled(source)) return {free:!jailed(), handled:false, reason:'buyout-disabled'};
     if (!jailed()) return {free:true, handled:false, reason:'not-jailed'};
 
     const started = Date.now();
     let clicks = 0;
-    while (enabled() && jailed()) {
+    while (enabled(source) && jailed()) {
       if (unsafeWindow.mrbSessionSafeMode?.active?.()) return {free:false, handled:true, clicks, reason:'safe-mode'};
       const btn = button();
       if (btn && !btn.disabled) {
@@ -8306,6 +8311,7 @@ try {
     enabled,
     isJailed: jailed,
     ensureFree(source='module'){
+      if (!enabled(source)) return Promise.resolve({free:!jailed(),handled:false,reason:'buyout-disabled'});
       if (activePromise) return activePromise;
       activePromise = run(source).finally(()=>{ activePromise = null; });
       return activePromise;
@@ -8320,10 +8326,16 @@ try {
   const K_RUM = 'cdBoozenRumAmount';
   const K_COKE = 'cdBoozenCocaineAmount';
   const K_FORCE = 'cdBoozenForceSmuggling';
+  const K_BUYOUT = 'cdBoozenBuyout';
+  const JAIL_CHECK_MS = 5000;
 
   let on = GM_Get(K_ON, false);
   let forceSmuggling = !!GM_Get(K_FORCE, false);
   let busy = false;
+  let loopTimer = null;
+  let waitingJail = false;
+  let buyout = GM_Get(K_BUYOUT,GM_Get('cc_buyout',false))===true;
+  GM_Set(K_BUYOUT,buyout);
   let formRecoveryPromise = null;
 
   // TEST19: een runtimepad; scheduling loopt uitsluitend via mrbSetTimeout.
@@ -8347,6 +8359,13 @@ try {
         Force Smokkelen
       </label>
     </div>
+    <div class="gm-row" style="align-items:center;gap:6px;margin-top:5px;">
+      <label style="display:flex;align-items:center;gap:6px;">
+        <input id="cdbBuyout" type="checkbox" ${buyout?'checked':''}>
+        Uitkopen
+      </label>
+    </div>
+    <div id="cdbJailStatus" style="font-size:11px;opacity:.9;margin-top:4px;"></div>
 
     <div class="gm-row" style="align-items:center;gap:6px;margin-top:7px;">
       <label style="width:58px;">Rum</label>
@@ -8372,6 +8391,11 @@ try {
 
     if (btn) btn.textContent = on ? 'Stop' : 'Start';
     if (forceBox) forceBox.checked = !!forceSmuggling;
+    const bailBox=q('#cdbBuyout',block);
+    if(bailBox)bailBox.checked=buyout;
+    const jailStatus=q('#cdbJailStatus',block);
+    if(jailStatus)jailStatus.textContent=on&&waitingJail?(buyout?'Gevangenis: uitkopen':'Gevangenis: wachten · controle elke 5 sec'):'';
+
     if (st) st.innerHTML = on
       ? '<span class="ok">✅ Actief</span>'
       : '<span class="bad">⛔</span>';
@@ -8601,7 +8625,7 @@ try {
   }
 
   function clickKoopVerkoop(){
-    if (unsafeWindow.mrbSessionSafeMode?.active?.()) return false;
+    if (!on || isJailed() || unsafeWindow.mrbSessionSafeMode?.active?.()) return false;
     const form = findForm();
     if (!form || !onSmugglingPage()) return false;
     const root = form;
@@ -8630,16 +8654,40 @@ try {
     return false;
   }
 
+  function scheduleLoop(ms){
+    if(loopTimer!==null)mrbClearTimeout(loopTimer);
+    loopTimer=null;
+    if(on)loopTimer=mrbSetTimeout(()=>{loopTimer=null;loop();},ms);
+  }
+  function isJailed(){return unsafeWindow.mrbJailBuyoutControl?.isJailed?.()===true;}
+  // Een idle Crimes/Cars mag een door Boozen getoonde gevangenispagina
+  // niet overnemen voor uitkoop; eigen actieve Crimes/Cars-acties blijven intact.
+  unsafeWindow.mrbBoozenJailControl=Object.freeze({
+    ownsVisibleJail:()=>on && onSmugglingPage() && isJailed()
+  });
   async function loop(){
     if (!on || busy) return;
     busy = true;
 
     try {
       // Gedeelde jail-controller: pas verder wanneer de server echt vrij meldt.
-      if (unsafeWindow.mrbJailBuyoutControl?.isJailed?.()) {
+      if (isJailed()) {
+        waitingJail=true;ui();
+        if(!buyout){
+          // De oude jail/resultaat-DOM kan blijven staan nadat de straf afloopt.
+          // Vraag de echte Smokkelen-status opnieuw op, zonder uitkoopklik.
+          if(!unsafeWindow.mrbManualControl?.isPaused?.() &&
+             !unsafeWindow.mrbSessionSafeMode?.active?.() &&
+             !unsafeWindow.mrbServerBackoff?.active?.() &&
+             !unsafeWindow.mrbGroupTransaction?.active?.()){
+            unsafeWindow.mrbNavigate?.('/smuggling.php',{source:'boozen-jail-check',sameRouteRecovery:true});
+          }
+          return;
+        }
         const jr = await unsafeWindow.mrbJailBuyoutControl.ensureFree('boozen');
-        if (!jr?.free) return;
+        if (!jr?.free || !on) return;
       }
+      waitingJail=false;ui();
 
       // Na jail/resultaat kan de URL nog smuggling zijn terwijl het formulier weg is.
       // Een transactie bezit daarom precies een formulier-herstelpoging.
@@ -8683,7 +8731,11 @@ try {
       // verkoopt deze voorraad weer en koopt opnieuw, zolang Boozen actief is.
     } finally {
       busy = false;
-      if (on) mrbSetTimeout(loop, 700);
+      if(on){
+        waitingJail=isJailed() || (waitingJail && !hasSmugglingForm());
+        if(waitingJail && !buyout)ui();
+        scheduleLoop(waitingJail && !buyout ? JAIL_CHECK_MS : 700);
+      }
     }
   }
 
@@ -8694,9 +8746,16 @@ try {
       on = !on;
       GM_Set(K_ON, on);
       ui();
-      if (on) loop();
+      if(on){if(!busy)scheduleLoop(0);}else{waitingJail=false;scheduleLoop(0);ui();}
     });
   }
+
+  const bailBox=q('#cdbBuyout',block);
+  bailBox?.addEventListener('change',e=>{
+    if(!e.isTrusted){ui();return;}
+    buyout=!!bailBox.checked;GM_Set(K_BUYOUT,buyout);ui();
+    if(on && !busy && (waitingJail || isJailed()))scheduleLoop(0);
+  });
 
   const saveBtn = q('#cdbSaveAmounts', block);
   if (saveBtn) saveBtn.addEventListener('click', saveAmounts);
@@ -8707,7 +8766,7 @@ try {
       forceSmuggling = !!forceBox.checked;
       GM_Set(K_FORCE, forceSmuggling);
       ui();
-      if (on && forceSmuggling && !onSmugglingPage()) goSmugglingPage();
+      if (on && forceSmuggling && !onSmugglingPage() && !isJailed()) goSmugglingPage();
     });
   }
 
@@ -8724,8 +8783,8 @@ try {
 
   ui();
   if (on) {
-    if (forceSmuggling && !onSmugglingPage()) goSmugglingPage();
-    mrbSetTimeout(loop, 1200);
+    if (forceSmuggling && !onSmugglingPage() && !isJailed()) goSmugglingPage();
+    scheduleLoop(1200);
   }
 })();
 
@@ -10711,6 +10770,7 @@ paint();
     }
 
     if (!busy && jailNowDetected()){
+      if(unsafeWindow.mrbBoozenJailControl?.ownsVisibleJail?.())return;
       const buyBtn = jailBuyoutButton();
       if (buyBtn && buyOut){
         // Zonder actieve kind is dit een rest-jail buiten een CC-poging. Houd de
