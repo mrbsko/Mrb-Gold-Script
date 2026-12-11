@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name         MRB Gold COM TEST22 SLOTS JACKPOT DROP
-// @version      6.0.0-com-test22-slots-jackpot-drop
+// @name         MRB Gold COM TEST29 HEIST NEXT CITY
+// @version      6.0.0-com-test29-heist-next-city
 // @description  COM testbasis: originele Gold-logica, uitsluitend op barafranca.com; Engelse selectors nog te valideren.
 // @author       Mrb
 // @include      http://*.barafranca.com/*
@@ -4368,7 +4368,8 @@ Naam3"></textarea><br><br>
   renderCustom();
 
   function save(){
-    mode=modeEl.value;
+    // Alleen een echte gebruikerskeuze mag de opgeslagen modus wijzigen.
+    modeEl.value=mode;
     autoEquip=!!block.querySelector('#mrbBgEquip').checked;
     if(mode==='custom'){
       ALL.forEach(n=>custom[n]={
@@ -4542,6 +4543,7 @@ Naam3"></textarea><br><br>
     return due>Date.now() ? due : Date.now()+250;
   }
   function paint(){
+    if(modeEl.value!==mode)modeEl.value=mode;
     block.querySelector('#mrbBgToggle').textContent=on?'Stop':'Start';
     block.querySelector('#mrbBgStatus').innerHTML=on?'<span class="ok">✅ Actief</span>':'<span class="bad">⛔ Uit</span>';
     const pr=block.querySelector('#mrbBgPriority');
@@ -4712,7 +4714,16 @@ Naam3"></textarea><br><br>
   }
 
 
-  modeEl.addEventListener('change',()=>{mode=modeEl.value;renderCustom();save();});
+  modeEl.addEventListener('change',e=>{
+    if(!e.isTrusted){modeEl.value=mode;return;}
+    const selected=modeEl.value;
+    if(selected!=='custom' && !Object.prototype.hasOwnProperty.call(PRESETS,selected)){modeEl.value=mode;return;}
+    mode=selected;renderCustom();save();
+  });
+  // Custom wijzigingen worden ook zonder Save-knop bewaard.
+  customRoot.addEventListener('change',e=>{
+    if(e.isTrusted && mode==='custom' && e.target.matches('[data-bg-use],[data-bg-att],[data-bg-def]'))save();
+  });
   block.querySelector('#mrbBgPriority').addEventListener('click',()=>{
     priorityMode=priorityMode==='strict'?'normal':'strict';
     GM_Set(K_PRIORITY,priorityMode);
@@ -4723,7 +4734,7 @@ Naam3"></textarea><br><br>
   block.querySelector('#mrbBgToggle').addEventListener('click',()=>{
     save(); on=!on; GM_Set(K_ON,on); if(on)setWorkState(true,Date.now()); lastStatus=on?'Trainer gestart':'Trainer gestopt'; paint();
   });
-  block.querySelector('#mrbBgEquip').addEventListener('change',save);
+  block.querySelector('#mrbBgEquip').addEventListener('change',e=>{if(e.isTrusted)save();else e.target.checked=autoEquip;});
   async function bodyguardUnifiedTask(){
     paint();
     if(on) await tick();
@@ -6753,6 +6764,11 @@ try {
   let raceRole        = normalizeRaceRole(GM_Get("race_role", "leader")); // 'leader' | 'slave' (Driver in UI)
   GM_Set("race_role", raceRole);
   let raceAutoTravel  = GM_Get("race_autoTravel", false); // auto-travel voor driver
+  const HOME_CITIES = ['Detroit','Chicago','Palermo','New York','Las Vegas','Philadelphia','Baltimore','Corleone'];
+  let homeOn = GM_Get('race_hometown_on_v1',false) === true;
+  let homeCity = String(GM_Get('race_hometown_city_v1',''));
+  let homeTrip = null;
+  let homeRetryAt = 0;
   let raceCorePhase = 'IDLE';
   let raceCoreDetail = 'gereed';
   let raceCoreUpdatedAt = Date.now();
@@ -6878,6 +6894,11 @@ try {
         <input type="checkbox" id="raceAutoTravel" ${raceAutoTravel?'checked':''}>
         Travel <span style="opacity:.85">(driver: naar race-stad reizen)</span>
       </label>
+    </div>
+    <div id="raceHomeSettings" style="margin-top:6px;border-top:1px solid rgba(255,214,102,.16);padding-top:6px">
+      <label><input type="checkbox" id="raceHomeOn"> Automatisch terug naar hometown</label>
+      <div class="gm-row" style="margin-top:4px"><span>Hometown:</span><select id="raceHomeCity"><option value="">Kies stad</option>${HOME_CITIES.map(c=>'<option value="'+c+'">'+c+'</option>').join('')}</select></div>
+      <div id="raceHomeHint" style="font-size:11px;opacity:.9"></div>
     </div>
   `,'01-race');
 
@@ -7020,6 +7041,12 @@ try {
     // Een cooldown/info-wachtmoment is geen actieve Race-transactie.
     // Geef de Core Planner daarom direct weer vrij.
     raceReleaseAction();
+    // Race-cooldown mag een eerder beschikbare hometown-vlucht niet uitstellen.
+    if(homeEnabled() && /information\.php/i.test(location.href)){
+      const city=homeCurrentCity(), raw=homeFlightTimer();
+      const flightWait=parseTimer(raw);
+      if(city && city!==homeCity && flightWait>0) waitMs=Math.min(waitMs,flightWait+1000);
+    }
     saveRacePlan({
       type: 'info',
       at: Date.now() + Math.max(0, waitMs),
@@ -7068,6 +7095,10 @@ try {
       ? `<span class="ok">✅ Actief</span>`
       : '<span class="bad">⛔</span>';
 
+    q('#raceHomeSettings',block).style.display = raceRole==='leader' ? '' : 'none';
+    q('#raceHomeOn',block).checked = homeOn;
+    q('#raceHomeCity',block).value = homeCity;
+    q('#raceHomeCity',block).disabled = !homeOn;
     const travelEl = q('#raceAutoTravel', block);
     if (travelEl){
       travelEl.checked = !!raceAutoTravel;
@@ -7076,6 +7107,7 @@ try {
   }
 
   function stopRaceScript(reason){
+    if(homeTrip){homeTrip=null;unsafeWindow.mrbGroupTransaction?.release?.('race','hometown gestopt');}
     raceReleaseAction();
     scriptAan = false;
     GM_Set("race_scriptAan", false);
@@ -7156,6 +7188,119 @@ try {
       || Array.from(document.querySelectorAll('button.jqibutton, .jqibuttons button, button.btn'))
            .find(b => /travel/i.test(b.textContent || ''))
       || null;
+  }
+
+  // Hometown uses the existing Race callback and central group owner.
+  function homeEnabled(){ return scriptAan && raceRole==='leader' && homeOn && HOME_CITIES.includes(homeCity); }
+  function homeHint(msg){ q('#raceHomeHint',block).textContent=msg; }
+  function homeCurrentCity(){
+    const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+    const top=clean(document.querySelector('.top-city-text a,.top-city-text,#cityName,.cityName')?.textContent);
+    const exact=HOME_CITIES.find(c=>c.toLowerCase()===top.toLowerCase());
+    if(exact)return exact;
+    const root=document.querySelector('#game_container');
+    for(const row of root?.querySelectorAll('tr')||[]){
+      const cells=row.querySelectorAll(':scope > th,:scope > td');
+      if(cells.length>=2 && /^(?:stad|city|huidige stad|current city)\s*:?$/i.test(clean(cells[0].textContent))){
+        const city=HOME_CITIES.find(c=>c.toLowerCase()===clean(cells[cells.length-1].textContent).toLowerCase());
+        if(city)return city;
+      }
+    }
+    return '';
+  }
+  function homeFlightTimer(){
+    const root=document.querySelector('#game_container');
+    for(const row of root?.querySelectorAll('tr')||[]){
+      const cells=row.querySelectorAll(':scope > th,:scope > td');
+      if(cells.length>=2 && /^(?:reis|travel|vlucht|flight|volgende reis|next travel|volgende vlucht|next flight)\s*[:?]?$/i.test(String(cells[0].textContent||'').trim()))
+        return String(cells[cells.length-1].textContent||'').replace(/\s+/g,' ').trim();
+    }
+    return '';
+  }
+  function homeBlocked(){
+    if(isLoggedOut() || unsafeWindow.mrbManualControl?.isPaused?.() || unsafeWindow.mrbServerBackoff?.active?.() || unsafeWindow.mrbSessionSafeMode?.active?.())return true;
+    if(unsafeWindow.mrbGroupTransaction?.blocked?.('race'))return true;
+    const h=unsafeWindow.mrbHeistCoreControl?.getState?.();
+    if(h?.enabled && /^(?:leader_start_pending|driver_start_pending|inviting|waiting|starting|started|driver|driver_accept|travel)$/i.test(h.phase||''))return true;
+    const sp=unsafeWindow.mrbSpotRaidCoreV3?.getState?.();
+    if(sp?.enabled && /^(?:OPEN_SPOT|INVITE_SENT|WAIT_DRIVER_READY|RECHECK_DRIVER_READY|WAIT_START|SECOND_PASS|SPOT_FINALIZE|DRIVER_ACCEPT_CLICKED|DRIVER_READY|DRIVER_WAIT_LEADER|DRIVER_WAIT_SERVER|DRIVER_TRAVEL)/i.test(sp.state||''))return true;
+    return false;
+  }
+  function finishHomeTrip(msg,failed=false){
+    homeTrip=null;
+    homeRetryAt=failed?Date.now()+15000:0;
+    homeHint(msg);
+    raceReleaseAction(msg);
+    unsafeWindow.mrbGroupTransaction?.release?.('race',msg);
+    clearRacePlan();
+    if(scriptAan){
+      unsafeWindow.mrbNavigate?.('/information.php',{source:'race-hometown-return'});
+      next(()=>checkAvailability(true),2000);
+    }
+  }
+  function homeTravelStep(){
+    const trip=homeTrip;
+    if(!trip)return;
+    if(!homeEnabled() || homeCity!==trip.city){finishHomeTrip('Hometown-reis afgebroken');return;}
+    if(homeCurrentCity()===trip.city){finishHomeTrip('Aangekomen in '+trip.city);return;}
+    if(Date.now()>trip.until){finishHomeTrip('Reis niet bevestigd; opnieuw controleren',true);return;}
+    if(homeBlocked()){next(homeTravelStep,1000);return;}
+    const root=document.querySelector('#game_container');
+    const onTravel=/moduletravel/i.test(String(root?.className||'')) || !!document.querySelector('#module_Travel,.moduleTravel');
+    if(!onTravel && !trip.confirmed && !trip.opened){
+      if(Date.now()-trip.navAt>2500){
+        trip.navAt=Date.now();
+        unsafeWindow.mrbNavigate?.('/?module=Travel',{source:'race-hometown'});
+      }
+    } else if(onTravel && !trip.confirmed){
+      if(!trip.opened && !racePromptOpen()){
+        const id=RACE_CODE_TO_ID[raceCityNameToCode(trip.city)];
+        const link=root?.querySelector('a[onclick^="onTravelData('+id+')"]');
+        if(link && link.getClientRects().length){
+          trip.opened=true;
+          try{link.click();}catch(_){trip.opened=false;}
+        }
+      } else if(trip.opened){
+        const btn=document.querySelector('.jqi button[name="jqi_state0_buttonTravel"][value="true"],.jqi button[name="jqi_state0_buttonTravel"]');
+        if(btn && !btn.disabled && btn.getClientRects().length){
+          trip.confirmed=true;
+          try{btn.click();}catch(_){trip.confirmed=false;}
+        }
+      }
+    }
+    next(homeTravelStep,1000);
+  }
+  function homeBeforeRace(){
+    if(!homeEnabled())return false;
+    if(homeTrip)return true;
+    const current=homeCurrentCity();
+    if(current===homeCity){homeHint('In hometown: '+homeCity);return false;}
+    if(!/information\.php/i.test(location.href)){
+      next(goInfo,1000);return true;
+    }
+    const raw=homeFlightTimer();
+    if(!current || !raw){
+      homeHint('Stad/vliegtimer nog onbekend · Race blijft actief');
+      return false;
+    }
+    if(!/^(?:Nu|Now|Ready)$/i.test(raw)){
+      // Vluchtcooldown is geen Race-blokkade. Laat de gewone Race-flow door.
+      homeHint('Terug naar '+homeCity+' zodra vliegen mogelijk is: '+raw+' · Race blijft actief');
+      return false;
+    }
+    if(homeBlocked() || Date.now()<homeRetryAt){
+      homeHint('Terugreis gereed; wacht op veilige groepsactie/navigatie');
+      planInfoRecheck(5000);return true;
+    }
+    if(unsafeWindow.mrbGroupTransaction?.acquire?.('race','TRAVEL')!==true){
+      planInfoRecheck(5000);return true;
+    }
+    clearAll();clearRacePlan();
+    homeTrip={city:homeCity,until:Date.now()+45000,navAt:0,opened:false,confirmed:false};
+    raceRegistryState('TRAVEL','Hometown: '+homeCity);
+    homeHint('Terugvliegen naar '+homeCity);
+    homeTravelStep();
+    return true;
   }
 
   function raceAutoTravelToCityName(cityName){
@@ -7510,7 +7655,10 @@ try {
     };
 
     // Driver-layout kan maar één geldige optie bevatten. Die moet ook bevestigd worden.
-    const selects = Array.from(document.querySelectorAll('select'));
+    const gameRoot=document.querySelector('#game_container');
+    if(!gameRoot)return false;
+    const inGame=el=>!el.closest('#mrbGoldMenu,#geneoSuperMenu');
+    const selects = Array.from(gameRoot.querySelectorAll('select')).filter(inGame);
     for (const sel of selects){
       if (!sel || sel.disabled || !sel.options || !sel.options.length) continue;
       const opts = Array.from(sel.options);
@@ -7523,8 +7671,8 @@ try {
     }
 
     // Fallback voor layouts met radio's/checkboxes voor auto's.
-    const carInputs = Array.from(document.querySelectorAll('input[type="radio"], input[type="checkbox"]'))
-      .filter(i => !i.disabled && /car|auto|race/i.test((i.name || '') + ' ' + (i.id || '') + ' ' + (i.value || '')));
+    const carInputs = Array.from(gameRoot.querySelectorAll('input[type="radio"], input[type="checkbox"]'))
+      .filter(i => inGame(i) && !i.disabled && /car|auto|race/i.test((i.name || '') + ' ' + (i.id || '') + ' ' + (i.value || '')));
     if (carInputs.length && !carInputs.some(i => i.checked)){
       const first = carInputs[0];
       first.checked = true;
@@ -7536,6 +7684,7 @@ try {
   }
 
   function leader_startRace(){
+    if(homeBeforeRace()) return;
     raceRegistryState('LEADER_OPEN', 'racepagina openen');
     if(!scriptAan) return;
     if (isLoggedOut()) return pauseForGate('leader_startRace: uitgelogd');
@@ -7975,6 +8124,7 @@ try {
     }
 
     const status = readRaceStatusByLabel();
+    if(homeBeforeRace()) return;
 
     if (/^(Nu|NOW|Now)$/i.test(status)){
       const existingPlan = loadRacePlan();
@@ -8013,6 +8163,7 @@ try {
   // daadwerkelijk bestaat en een geldige wake heeft ingepland/uitgevoerd.
   function unifiedRaceWake(source='unified-dispatcher'){
     if(!scriptAan || isLoggedOut()) return false;
+    if(homeTrip) return true;
 
     // Als we al op Mijn Account staan, lees de servertimer onmiddellijk opnieuw.
     if (/information\.php/i.test(location.href)){
@@ -8040,6 +8191,15 @@ try {
   let raceLocalWatchBusy = false;
 
   // ------------------ UI handlers ------------------
+  q('#raceHomeOn',block).addEventListener('change',e=>{
+    if(!e.isTrusted){e.target.checked=homeOn;return;}
+    homeOn=!!e.target.checked; GM_Set('race_hometown_on_v1',homeOn);paint();
+    homeHint(homeOn?'Kies hometown; terugreis volgt vliegtimer':'Hometown uit');
+  });
+  q('#raceHomeCity',block).addEventListener('change',e=>{
+    if(!e.isTrusted){e.target.value=homeCity;return;}
+    homeCity=e.target.value;GM_Set('race_hometown_city_v1',homeCity);paint();
+  });
   block.querySelectorAll('input[name="raceRole"]').forEach(r=>{
     r.addEventListener('change', (e)=>{
       raceRole = normalizeRaceRole(e.target.value);
@@ -8097,6 +8257,7 @@ try {
 
       bootstrapRaceIdle();
     } else {
+      if(homeTrip){homeTrip=null;unsafeWindow.mrbGroupTransaction?.release?.('race','hometown gestopt');}
       raceRegistryState('OFF', 'module gestopt');
       clearAll();
       clearRacePlan();
@@ -8178,6 +8339,7 @@ try {
       bootstrapRaceIdle();
     } else {
       if (!scriptAan) return; // al uit
+      if(homeTrip){homeTrip=null;raceReleaseAction('hometown gestopt');unsafeWindow.mrbGroupTransaction?.release?.('race','hometown gestopt');}
       clearAll();
       clearRacePlan();
       scriptAan = false;
@@ -8220,7 +8382,12 @@ try {
   let activePromise = null;
 
   const sleep = (ms) => new Promise(r => mrbSetTimeout(r, ms));
-  const enabled = () => { try { return GM_Get(BUYOUT_KEY, false) === true; } catch(_) { return false; } };
+  const enabled = (source='module') => {
+    try {
+      if(source==='boozen')return GM_Get('cdBoozenScriptAan',false)===true && GM_Get('cdBoozenBuyout',GM_Get(BUYOUT_KEY,false))===true;
+      return GM_Get(BUYOUT_KEY,false)===true;
+    } catch(_) { return false; }
+  };
   const root = () => document.querySelector('#game_container') || document.body;
   const button = () => root()?.querySelector('form[action="/iminjail.php"] input[type="submit"][name="buymeout"], input[type="submit"][name="buymeout"]') || null;
   const jailed = () => {
@@ -8232,12 +8399,12 @@ try {
   };
 
   async function run(source='module'){
-    if (!enabled()) return {free:!jailed(), handled:false, reason:'buyout-disabled'};
+    if (!enabled(source)) return {free:!jailed(), handled:false, reason:'buyout-disabled'};
     if (!jailed()) return {free:true, handled:false, reason:'not-jailed'};
 
     const started = Date.now();
     let clicks = 0;
-    while (enabled() && jailed()) {
+    while (enabled(source) && jailed()) {
       if (unsafeWindow.mrbSessionSafeMode?.active?.()) return {free:false, handled:true, clicks, reason:'safe-mode'};
       const btn = button();
       if (btn && !btn.disabled) {
@@ -8255,6 +8422,7 @@ try {
     enabled,
     isJailed: jailed,
     ensureFree(source='module'){
+      if (!enabled(source)) return Promise.resolve({free:!jailed(),handled:false,reason:'buyout-disabled'});
       if (activePromise) return activePromise;
       activePromise = run(source).finally(()=>{ activePromise = null; });
       return activePromise;
@@ -8269,10 +8437,18 @@ try {
   const K_RUM = 'cdBoozenRumAmount';
   const K_COKE = 'cdBoozenCocaineAmount';
   const K_FORCE = 'cdBoozenForceSmuggling';
+  const K_BUYOUT = 'cdBoozenBuyout';
+  const JAIL_CHECK_MS = 5000;
 
   let on = GM_Get(K_ON, false);
   let forceSmuggling = !!GM_Get(K_FORCE, false);
   let busy = false;
+  let loopTimer = null;
+  let waitingJail = false;
+  let detail = "Gereed";
+  let lastNavAt = 0;
+  let buyout = GM_Get(K_BUYOUT,GM_Get('cc_buyout',false))===true;
+  GM_Set(K_BUYOUT,buyout);
   let formRecoveryPromise = null;
 
   // TEST19: een runtimepad; scheduling loopt uitsluitend via mrbSetTimeout.
@@ -8296,6 +8472,13 @@ try {
         Force Smokkelen
       </label>
     </div>
+    <div class="gm-row" style="align-items:center;gap:6px;margin-top:5px;">
+      <label style="display:flex;align-items:center;gap:6px;">
+        <input id="cdbBuyout" type="checkbox" ${buyout?'checked':''}>
+        Uitkopen
+      </label>
+    </div>
+    <div id="cdbJailStatus" style="font-size:11px;opacity:.9;margin-top:4px;"></div>
 
     <div class="gm-row" style="align-items:center;gap:6px;margin-top:7px;">
       <label style="width:58px;">Rum</label>
@@ -8321,6 +8504,11 @@ try {
 
     if (btn) btn.textContent = on ? 'Stop' : 'Start';
     if (forceBox) forceBox.checked = !!forceSmuggling;
+    const bailBox=q('#cdbBuyout',block);
+    if(bailBox)bailBox.checked=buyout;
+    const jailStatus=q('#cdbJailStatus',block);
+    if(jailStatus)jailStatus.textContent=on?(waitingJail?(buyout?'Gevangenis: uitkopen':'Gevangenis: wachten · controle elke 5 sec'):detail):'';
+
     if (st) st.innerHTML = on
       ? '<span class="ok">✅ Actief</span>'
       : '<span class="bad">⛔</span>';
@@ -8354,60 +8542,45 @@ try {
            !!document.querySelector('form[action="smuggling.php"], form[action*="smuggling.php"]');
   }
 
+  function setDetail(msg){detail=msg;ui();}
+  function blockedReason(){
+    if(!on)return 'Gestopt';
+    if(unsafeWindow.mrbManualControl?.isPaused?.())return 'Handmatige pauze · klik Hervat nu of wacht';
+    if(unsafeWindow.mrbSessionSafeMode?.active?.() || (typeof gm_isGateVisible==='function' && gm_isGateVisible()))return 'Sessie-/beveiligingspauze';
+    if(unsafeWindow.mrbServerBackoff?.active?.())return 'Serverpauze';
+    return '';
+  }
+  function findTradeSubmit(form=findForm()){
+    if(!form)return null;
+    const controls=[...form.querySelectorAll('button,input[type="button"],input[type="submit"],input[type="image"],a[onclick],a.button,a.btn')];
+    return controls.find(el=>!el.disabled && el.getAttribute('aria-disabled')!=='true' &&
+      /koop\s*\/?\s*verkoop|buy\s*\/?\s*sell|\bkopen\b|\bverkopen\b/i.test([el.value,el.textContent,el.title,el.alt,el.name].filter(Boolean).join(' ')))||null;
+  }
   function hasSmugglingForm(){
-    const root = document.querySelector('#game_container') || document.body;
-    return !!(
-      root.querySelector('input[name="rum"]') &&
-      root.querySelector('input[name="cocaine"]') &&
-      (
-        root.querySelector('input[type="submit"][value="Koop/Verkoop"]') ||
-        root.querySelector('input[type="submit"][value="Buy/Sell"]') ||
-        Array.from(root.querySelectorAll('input[type="submit"], button[type="submit"], button'))
-          .some(b => /Koop\/Verkoop|Buy\/Sell|Kopen|Verkopen/i.test(String(b.value || b.textContent || '')))
-      )
-    );
+    const form=findForm();
+    return !!(form && form.querySelector('input[name="rum"]') && form.querySelector('input[name="cocaine"]') && findTradeSubmit(form));
   }
-
-  function goSmugglingPage(){
-    return unsafeWindow.mrbNavigate?.('/smuggling.php',{source:'boozen'}) === true;
+  function goSmugglingPage(recover=false){
+    if(blockedReason() || Date.now()-lastNavAt<3000)return false;
+    lastNavAt=Date.now();
+    return unsafeWindow.mrbNavigate?.('/smuggling.php',{source:'boozen',sameRouteRecovery:recover})===true;
   }
-
-  // TEST19F: een buyout/transactieresultaat kan dezelfde /smuggling.php-route
-  // behouden terwijl het echte formulier ontbreekt. Geen omweg via Mijn Account:
-  // de centrale navigator krijgt voor precies deze situatie een expliciete
-  // same-route recovery en blijft daarmee de enige navigation owner.
   async function ensureSmugglingForm(timeoutMs=6500){
-    if (hasSmugglingForm()) return true;
-    if (formRecoveryPromise) return formRecoveryPromise;
-
-    formRecoveryPromise = (async()=>{
-      if (unsafeWindow.mrbJailBuyoutControl?.isJailed?.()) return false;
-
-      const sameRoute = /smuggling\.php/i.test(String(location.href || ''));
-      if (sameRoute && !hasSmugglingForm()) {
-        try {
-          unsafeWindow.mrbNavigate?.('/smuggling.php',{
-            source:'boozen-result-recovery',
-            sameRouteRecovery:true
-          });
-        } catch(_) {}
-      } else {
-        goSmugglingPage();
+    if(blockedReason() || isJailed())return false;
+    if(hasSmugglingForm())return true;
+    if(formRecoveryPromise)return formRecoveryPromise;
+    formRecoveryPromise=(async()=>{
+      setDetail('Smokkelen-pagina openen / wachten op formulier');
+      goSmugglingPage(onSmugglingPage());
+      const started=Date.now();
+      while(Date.now()-started<timeoutMs){
+        await sleep(250);
+        if(blockedReason() || isJailed())return false;
+        if(hasSmugglingForm())return true;
       }
-
-      const started = Date.now();
-      while (Date.now() - started < timeoutMs) {
-        await sleep(200);
-        if (unsafeWindow.mrbSessionSafeMode?.active?.()) return false;
-        if (unsafeWindow.mrbJailBuyoutControl?.isJailed?.()) return false;
-        if (hasSmugglingForm()) return true;
-        // Een hogere-prioriteitsmodule mag de pagina overnemen. In dat geval
-        // stopt deze transactie schoon; de bestaande hoofdloop probeert later opnieuw.
-        if (!/smuggling\.php/i.test(String(location.href || '')) && !onSmugglingPage()) return false;
-      }
+      setDetail('Formulier nog niet beschikbaar · nieuwe controle');
       return false;
-    })().finally(()=>{ formRecoveryPromise = null; });
-
+    })().finally(()=>{formRecoveryPromise=null;});
     return formRecoveryPromise;
   }
 
@@ -8444,10 +8617,13 @@ try {
   }
 
   function findForm(){
-    return document.querySelector('form[action="smuggling.php"], form[action*="smuggling.php"]')
-        || document.querySelector('input[name="rum"]')?.closest('form')
-        || document.querySelector('input[name="cocaine"]')?.closest('form')
-        || null;
+    const root=document.querySelector('#game_container');
+    if(!root)return null;
+    const rum=root.querySelector('input[name="rum"]'),coke=root.querySelector('input[name="cocaine"]');
+    if(!rum || !coke)return null;
+    const form=rum.closest('form');
+    if(form && form.contains(coke))return form;
+    return null;
   }
 
   function setTradeMode(name, value){
@@ -8550,45 +8726,53 @@ try {
   }
 
   function clickKoopVerkoop(){
-    if (unsafeWindow.mrbSessionSafeMode?.active?.()) return false;
-    const form = findForm();
-    if (!form || !onSmugglingPage()) return false;
-    const root = form;
-
-    const btn =
-      root.querySelector('input[type="submit"][value="Koop/Verkoop"]') ||
-      Array.from(root.querySelectorAll('button, input[type="button"], input[type="submit"]'))
-        .find(b => /Koop\/Verkoop|Buy\/Sell|Kopen|Verkopen/i.test(String(b.value || b.textContent || '')));
-
-    if (!btn || btn.disabled) return false;
-
-    try { btn.focus(); } catch {}
-
-    try {
-      btn.click();
-      return true;
-    } catch {}
-
-    try {
-      btn.dispatchEvent(new MouseEvent('mousedown', { bubbles:true, cancelable:true, view:window }));
-      btn.dispatchEvent(new MouseEvent('mouseup',   { bubbles:true, cancelable:true, view:window }));
-      btn.dispatchEvent(new MouseEvent('click',     { bubbles:true, cancelable:true, view:window }));
-      return true;
-    } catch {}
-
-    return false;
+    const reason=blockedReason();
+    if(reason){setDetail(reason);return false;}
+    if(isJailed()){setDetail('Gevangenis · wachten');return false;}
+    const form=findForm();
+    const btn=findTradeSubmit(form);
+    if(!form || !btn){setDetail('Koop/Verkoop-knop ontbreekt of is uitgeschakeld');return false;}
+    if(!btn.isConnected){setDetail('Formulier vervangen · opnieuw controleren');return false;}
+    try { btn.click();setDetail('Koop/Verkoop geklikt · wacht op resultaat');return true; }
+    catch(e){setDetail('Koop/Verkoop-klik mislukt');return false;}
   }
 
+  function scheduleLoop(ms){
+    if(loopTimer!==null)mrbClearTimeout(loopTimer);
+    loopTimer=null;
+    if(on)loopTimer=mrbSetTimeout(function boozenWake(){loopTimer=null;return loop();},ms);
+  }
+  function isJailed(){return unsafeWindow.mrbJailBuyoutControl?.isJailed?.()===true;}
+  // Een idle Crimes/Cars mag een door Boozen getoonde gevangenispagina
+  // niet overnemen voor uitkoop; eigen actieve Crimes/Cars-acties blijven intact.
+  unsafeWindow.mrbBoozenJailControl=Object.freeze({
+    ownsVisibleJail:()=>on && onSmugglingPage() && isJailed()
+  });
   async function loop(){
     if (!on || busy) return;
     busy = true;
 
     try {
+      const blocked=blockedReason();
+      if(blocked){setDetail(blocked);return;}
       // Gedeelde jail-controller: pas verder wanneer de server echt vrij meldt.
-      if (unsafeWindow.mrbJailBuyoutControl?.isJailed?.()) {
+      if (isJailed()) {
+        waitingJail=true;ui();
+        if(!buyout){
+          // De oude jail/resultaat-DOM kan blijven staan nadat de straf afloopt.
+          // Vraag de echte Smokkelen-status opnieuw op, zonder uitkoopklik.
+          if(!unsafeWindow.mrbManualControl?.isPaused?.() &&
+             !unsafeWindow.mrbSessionSafeMode?.active?.() &&
+             !unsafeWindow.mrbServerBackoff?.active?.() &&
+             !unsafeWindow.mrbGroupTransaction?.active?.()){
+            goSmugglingPage(true);
+          }
+          return;
+        }
         const jr = await unsafeWindow.mrbJailBuyoutControl.ensureFree('boozen');
-        if (!jr?.free) return;
+        if (!jr?.free || !on) return;
       }
+      waitingJail=false;setDetail('Smokkelen controleren');
 
       // Na jail/resultaat kan de URL nog smuggling zijn terwijl het formulier weg is.
       // Een transactie bezit daarom precies een formulier-herstelpoging.
@@ -8600,10 +8784,8 @@ try {
       // Daardoor ontstaat altijd genoeg pocketruimte voor de daaropvolgende koop.
       if (inventory.some(item => item.unit > 0)) {
         const preparedSell = prepareSellAll(inventory);
-        if (!preparedSell) return;
+        if (!preparedSell){setDetail('Verkoop niet voorbereid');return;}
         await sleep(shortInputDelay());
-        if(unsafeWindow.mrbManualControl?.isPaused?.() || unsafeWindow.mrbSessionSafeMode?.active?.()) return;
-
         const beforeSellMoney = readDashboardMoney();
         if (!clickKoopVerkoop()) return;
         await sleep(shortSettle());
@@ -8622,9 +8804,8 @@ try {
       }
 
       // Pocket is nu leeg: koop de ingestelde Rum/Cocaine-doelvoorraad.
-      if (!prepareBuyTargets()) return;
+      if (!prepareBuyTargets()){setDetail('Koop niet voorbereid');return;}
       await sleep(shortInputDelay());
-      if(unsafeWindow.mrbManualControl?.isPaused?.() || unsafeWindow.mrbSessionSafeMode?.active?.()) return;
       if (!clickKoopVerkoop()) return;
       await sleep(shortSettle());
 
@@ -8632,7 +8813,11 @@ try {
       // verkoopt deze voorraad weer en koopt opnieuw, zolang Boozen actief is.
     } finally {
       busy = false;
-      if (on) mrbSetTimeout(loop, 700);
+      if(on){
+        waitingJail=isJailed() || (waitingJail && !hasSmugglingForm());
+        if(waitingJail && !buyout)ui();
+        scheduleLoop(waitingJail && !buyout ? JAIL_CHECK_MS : 700);
+      }
     }
   }
 
@@ -8643,9 +8828,16 @@ try {
       on = !on;
       GM_Set(K_ON, on);
       ui();
-      if (on) loop();
+      if(on){if(!busy)scheduleLoop(0);}else{waitingJail=false;scheduleLoop(0);ui();}
     });
   }
+
+  const bailBox=q('#cdbBuyout',block);
+  bailBox?.addEventListener('change',e=>{
+    if(!e.isTrusted){ui();return;}
+    buyout=!!bailBox.checked;GM_Set(K_BUYOUT,buyout);ui();
+    if(on && !busy && (waitingJail || isJailed()))scheduleLoop(0);
+  });
 
   const saveBtn = q('#cdbSaveAmounts', block);
   if (saveBtn) saveBtn.addEventListener('click', saveAmounts);
@@ -8656,7 +8848,7 @@ try {
       forceSmuggling = !!forceBox.checked;
       GM_Set(K_FORCE, forceSmuggling);
       ui();
-      if (on && forceSmuggling && !onSmugglingPage()) goSmugglingPage();
+      if(on && forceSmuggling && !busy)scheduleLoop(0);
     });
   }
 
@@ -8671,10 +8863,10 @@ try {
     inp.addEventListener('change', saveAmounts);
   });
 
+  unsafeWindow.mrbBoozenDiag=()=>({on,forceSmuggling,buyout,busy,waitingJail,detail,blocked:blockedReason(),jailed:isJailed(),form:!!findForm(),submit:!!findTradeSubmit(),href:String(location.href)});
   ui();
   if (on) {
-    if (forceSmuggling && !onSmugglingPage()) goSmugglingPage();
-    mrbSetTimeout(loop, 1200);
+    scheduleLoop(1200);
   }
 })();
 
@@ -10660,6 +10852,7 @@ paint();
     }
 
     if (!busy && jailNowDetected()){
+      if(unsafeWindow.mrbBoozenJailControl?.ownsVisibleJail?.())return;
       const buyBtn = jailBuyoutButton();
       if (buyBtn && buyOut){
         // Zonder actieve kind is dit een rest-jail buiten een CC-poging. Houd de
@@ -13450,7 +13643,7 @@ paint();
   function readJackpot(){
     const root = document.querySelector('#game_container');
     const text = root?.innerText || '';
-    const match = text.match(/(?:De\s+Jackpot\s+is\s+momenteel|(?:The\s+)?Jackpot\s+is\s+(?:currently|now)|Current\s+Jackpot)\s*:?\s*\$\s*(\d+(?:[,. ]\d{3})*)(?![\d,.])/i);
+    const match = text.match(/(?:De\s+Jackpot\s+is\s+momenteel|(?:The\s+)?Jackpot\s+is\s+(?:currently|now)|Current\s+Jackpot)\s*:?\s*\$\s*(\d+(?:[,. ]\d{3})*)(?!\d|[,.]\d| \d)/i);
     if (!match) return null;
     const amount = Number(match[1].replace(/\D/g,''));
     return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
@@ -16233,6 +16426,10 @@ paint();
   const K_ROLE='mrb_heist_integrated_role';
   const K_STATUS='mrb_heist_integrated_status';
   const K_CITIES='mrb_heist_p1_leader_cities';
+  // Read-only forecast: never used by the actual travel/Heist selection.
+  const K_PREVIEW_LIST='mrb_heist_preview_list_v1';
+  const K_PREVIEW_USED='mrb_heist_preview_used_v1';
+  const K_PREVIEW_START='mrb_heist_preview_start_v1';
   const K_DRIVER='race_partner_name';
   const K_MIG='mrb_heist_560_com_clean_done';
   const K_INVITE_PENDING='mrb_heist_5812_invite_pending';
@@ -16354,6 +16551,7 @@ paint();
   function hardStopHeistCooldown(raw,source='server'){
     const wait=parseTimer(raw);
     if(!(wait>0))return false;
+    confirmPreviewStart();
     phase='cooldown';
     try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist servercooldown');}catch(_){}
     acceptChecks=0;
@@ -16398,6 +16596,50 @@ paint();
     const m=bg.match(/backgrounds\/(detroit|chicago|newyork|lasvegas|philadelphia|baltimore|corleone|palermo)\.jpg/i);
     return m?({detroit:'Detroit',chicago:'Chicago',newyork:'New York',lasvegas:'Las Vegas',philadelphia:'Philadelphia',baltimore:'Baltimore',corleone:'Corleone',palermo:'Palermo'})[m[1].toLowerCase()]:'Onbekend';
   }
+  function previewRead(key,fallback){
+    try{const raw=get(key,fallback);return typeof raw==='string'?JSON.parse(raw):raw;}catch(_){return fallback;}
+  }
+  function rememberPreviewList(){
+    if(role()!=='leader'||!onGroup())return;
+    const t=heistVisibleText();
+    const m=t.match(/(?:You might want to try your luck in|Je kunt je geluk proberen in)\s*[:\-]?\s*([^|]+?)(?=(?:Georganiseerde Misdaad|Mega OC|Overval een zaak|$))/i);
+    if(!m)return;
+    const list=CITIES.filter(c=>new RegExp('\\b'+c.replace(' ','\\s+')+'\\b','i').test(m[1]));
+    if(list.length)set(K_PREVIEW_LIST,{list,at:Date.now()});
+  }
+  function rememberPreviewStart(){
+    if(role()!=='leader')return;
+    const city=currentCity();
+    if(CITIES.includes(city))set(K_PREVIEW_START,{city,at:Date.now()});
+  }
+  function confirmPreviewStart(){
+    if(role()!=='leader')return;
+    const pending=previewRead(K_PREVIEW_START,null);
+    if(!pending)return;
+    if(CITIES.includes(pending.city)&&Date.now()-Number(pending.at||0)<30*60*1000){
+      const used=previewRead(K_PREVIEW_USED,{})||{};
+      used[pending.city]=Date.now();
+      set(K_PREVIEW_USED,used);
+    }
+    set(K_PREVIEW_START,null);
+  }
+  function nextHeistPreview(){
+    const allowed=citySettings();
+    if(travelTarget && allowed[travelTarget])return 'Reisdoel: '+travelTarget;
+    const enabledCities=CITIES.filter(c=>allowed[c]);
+    if(!enabledCities.length)return 'Volgende stad: geen steden aangevinkt';
+    const now=Date.now(), snap=previewRead(K_PREVIEW_LIST,null), used=previewRead(K_PREVIEW_USED,{})||{};
+    const recent=c=>Number(used[c]||0)>now-86400000;
+    const fresh=snap&&Array.isArray(snap.list)&&Number(snap.at||0)>now-86400000;
+    const hasUsed=enabledCities.some(recent);
+    if(!fresh&&!hasUsed)return 'Volgende stad: nog niet bekend';
+    const list=enabledCities.filter(c=>(!fresh||snap.list.includes(c))&&!recent(c));
+    if(!list.length)return 'Volgende stad: nieuwe servercontrole nodig';
+    const cur=currentCity();
+    const city=list.includes(cur)?cur:list[0];
+    return 'Verwachte volgende stad: '+city+' (nog te controleren)';
+  }
+
   function availableCities(){
     const t=text();
     const m=t.match(/(?:You might want to try your luck in|Je kunt je geluk proberen in)\s*[:\-]?\s*([^|]+?)(?=(?:Georganiseerde Misdaad|Mega OC|Overval een zaak|$))/i);
@@ -16503,7 +16745,7 @@ paint();
     const raw=readHeistTimer();
     if(!raw){phase='wait_timer';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heisttimer niet gevonden');}catch(_){}status('Heisttimer niet gevonden; over 15 sec opnieuw');next(checkAvailability,15000);return;}
     const wait=parseTimer(raw);
-    if(wait>0){phase='cooldown';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist cooldown');}catch(_){}setInvitePending(false);status(`Heist cooldown: ${raw}`);next(goInfo,wait+rand(5000,15000));return;}
+    if(wait>0){confirmPreviewStart();phase='cooldown';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist cooldown');}catch(_){}setInvitePending(false);status(`Heist cooldown: ${raw}`);next(goInfo,wait+rand(5000,15000));return;}
     if(!/^(Nu|Now|Ready)$/i.test(raw)){phase='wait_timer';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist niet runnable');}catch(_){}status(`Heiststatus: ${raw}`);next(checkAvailability,10000);return;}
     if(role()==='leader'){
       try{unsafeWindow.mrbGroupTransaction?.acquire?.('heist','READY');}catch(_){}
@@ -16584,7 +16826,7 @@ paint();
       const raw=readHeistTimer();
       if(raw){
         const wait=parseTimer(raw);
-        if(wait>0){setInvitePending(false);phase='cooldown';status(`Heist start geannuleerd · cooldown: ${raw}`);next(goInfo,wait+rand(5000,15000));return;}
+        if(wait>0){confirmPreviewStart();setInvitePending(false);phase='cooldown';status(`Heist start geannuleerd · cooldown: ${raw}`);next(goInfo,wait+rand(5000,15000));return;}
         if(!/^(Nu|Now|Ready)$/i.test(raw)){status(`Heist start wacht op geldige timerstatus: ${raw}`);next(goInfo,10000);return;}
       }
     }
@@ -16592,6 +16834,7 @@ paint();
   }
   function inspectLeaderGroup(initial=false){
     if(!enabled()||role()!=='leader')return;
+    rememberPreviewList();
 
     // TEST30O: server-side Driver-ready is de beslissende handoff. Als GroupCrimes
     // de finale Start Heist-knop al toont, start de Leider direct. Deze check moet
@@ -16604,7 +16847,7 @@ paint();
         setInvitePending(false);
         phase='starting';
         status('Driver gereed · Heist direct starten');
-        readyStart.click();
+        rememberPreviewStart();readyStart.click();
         phase='started';
         next(()=>inspectLeaderGroup(false),rand(5000,8000));
         return;
@@ -16635,7 +16878,7 @@ paint();
     const transfer=transferLink();
     if(transfer){setInvitePending(false);status(`Heist winst versturen naar ${driverName()}`);transfer.click();next(goInfo,rand(5000,10000));return;}
     const start=finalStart();
-    if(start){setInvitePending(false);status('Driver gereed · Heist starten');start.click();phase='started';next(()=>inspectLeaderGroup(false),rand(5000,8000));return;}
+    if(start){setInvitePending(false);status('Driver gereed · Heist starten');rememberPreviewStart();start.click();phase='started';next(()=>inspectLeaderGroup(false),rand(5000,8000));return;}
     if(/Wanna kick him out for his lazy behaviour|wachten op.*(?:driver|bestuurder)|driver.*(?:accepted|geaccepteerd)|verwijder(?:en|d)?\s+als\s+bestuurder|remove.*driver|huidige\s+bestuurder/i.test(text())){phase='waiting';scheduleLeaderCheck();return;}
     // Controleer de Leider-stad vóórdat "Leid een heist" mag worden geopend.
     // Voorheen stond deze controle pas na groupLeadLink(), waardoor een
@@ -16817,9 +17060,9 @@ paint();
     if(!root){mrbSetTimeout(syncMenu,500);return;}
     const block=document.createElement('div');block.className='gm-block';block.dataset.id='02-heist-rebuild';block.id='mrb-heist-integrated-block';
     const cs=citySettings();
-    block.innerHTML=`<div class="gm-block-header"><div class="gm-block-title">Heist</div><div class="gm-block-tools"><button class="gm-min">↧</button></div></div><div class="gm-block-body"><div class="gm-row" style="align-items:center;gap:8px"><button data-heist-toggle class="gm-btn">Start</button><div data-heist-state class="gm-status" style="margin:0">Uit</div></div><div style="margin-top:6px"><label><input type="radio" name="mrb-heist-role" value="leader"> Leider</label> <label><input type="radio" name="mrb-heist-role" value="driver"> Driver</label></div><div style="margin-top:6px;font-size:11px"><b>Driver:</b> <span data-heist-driver>-</span></div><div data-heist-status style="margin-top:5px;font-size:11px;color:#d8c98f">Gestopt</div><div data-heist-cities-wrap style="margin-top:7px;border-top:1px solid rgba(255,214,102,.16);padding-top:6px"><b style="font-size:11px">Leider: steden gebruiken</b><div style="margin-top:3px">${CITIES.map(c=>`<label style="display:inline-flex;align-items:center;gap:4px;width:47%;margin:2px 0"><input type="checkbox" data-heist-city="${c}" ${cs[c]?'checked':''}> ${c}</label>`).join('')}</div></div></div>`;
+    block.innerHTML=`<div class="gm-block-header"><div class="gm-block-title">Heist</div><div class="gm-block-tools"><button class="gm-min">↧</button></div></div><div class="gm-block-body"><div class="gm-row" style="align-items:center;gap:8px"><button data-heist-toggle class="gm-btn">Start</button><div data-heist-state class="gm-status" style="margin:0">Uit</div></div><div style="margin-top:6px"><label><input type="radio" name="mrb-heist-role" value="leader"> Leider</label> <label><input type="radio" name="mrb-heist-role" value="driver"> Driver</label></div><div style="margin-top:6px;font-size:11px"><b>Driver:</b> <span data-heist-driver>-</span></div><div data-heist-status style="margin-top:5px;font-size:11px;color:#d8c98f">Gestopt</div><div data-heist-preview style="margin-top:4px;font-size:11px;color:#d8c98f"></div><div data-heist-cities-wrap style="margin-top:7px;border-top:1px solid rgba(255,214,102,.16);padding-top:6px"><b style="font-size:11px">Leider: steden gebruiken</b><div style="margin-top:3px">${CITIES.map(c=>`<label style="display:inline-flex;align-items:center;gap:4px;width:47%;margin:2px 0"><input type="checkbox" data-heist-city="${c}" ${cs[c]?'checked':''}> ${c}</label>`).join('')}</div></div></div>`;
     root.appendChild(block);
-    const render=()=>{const on=enabled(),r=role();block.querySelector('[data-heist-toggle]').textContent=on?'Stop':'Start';block.querySelector('[data-heist-state]').textContent=on?`Actief · ${r==='leader'?'Leider':'Driver'}`:'Uit';block.querySelector('[data-heist-driver]').textContent=driverName();block.querySelector('[data-heist-status]').textContent=on?String(get(K_STATUS,'Wachten op controle')):'Gestopt';block.querySelector('[data-heist-cities-wrap]').style.display=r==='leader'?'block':'none';block.classList.toggle('gm-block-active',on);block.querySelectorAll('input[name="mrb-heist-role"]').forEach(x=>x.checked=x.value===r);};
+    const render=()=>{const on=enabled(),r=role();block.querySelector('[data-heist-toggle]').textContent=on?'Stop':'Start';block.querySelector('[data-heist-state]').textContent=on?`Actief · ${r==='leader'?'Leider':'Driver'}`:'Uit';block.querySelector('[data-heist-driver]').textContent=driverName();block.querySelector('[data-heist-status]').textContent=on?String(get(K_STATUS,'Wachten op controle')):'Gestopt';const preview=block.querySelector('[data-heist-preview]');preview.textContent=on&&r==='leader'&&(/cooldown/i.test(String(get(K_STATUS,'')))||phase==='cooldown'||travelTarget)?nextHeistPreview():'';preview.style.display=preview.textContent?'':'none';block.querySelector('[data-heist-cities-wrap]').style.display=r==='leader'?'block':'none';block.classList.toggle('gm-block-active',on);block.querySelectorAll('input[name="mrb-heist-role"]').forEach(x=>x.checked=x.value===r);};
     block.querySelector('.gm-min').onclick=()=>block.classList.toggle('gm-collapsed');
     function setEnabled(on){
       on=on===true;
