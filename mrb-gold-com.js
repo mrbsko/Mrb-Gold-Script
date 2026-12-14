@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name         MRB Gold COM TEST29 HEIST NEXT CITY
-// @version      6.0.0-com-test29-heist-next-city
+// @name         MRB Gold COM TEST31 RACE DRIVER CAR
+// @version      6.0.0-com-test31-race-driver-car
 // @description  COM testbasis: originele Gold-logica, uitsluitend op barafranca.com; Engelse selectors nog te valideren.
 // @author       Mrb
 // @include      http://*.barafranca.com/*
@@ -7856,24 +7856,63 @@ try {
   }
 
   // ------------------ DRIVER FLOW ------------------
-  function raceIsLeaderPage(){
-    // COM: een zichtbare Accept-uitnodiging of Driver-autostap heeft voorrang.
-    // Algemene navigatielinks (Go to invites) zijn geen bewijs van een Leider-formulier.
-    const gameRoot = document.querySelector('#game_container') || document;
-    const body = String(gameRoot.innerText || '').replace(/\s+/g,' ').trim();
-    const visible = el => !!(el && (el.offsetParent !== null || el.getClientRects().length));
-    const driverAccept = Array.from(gameRoot.querySelectorAll('a, button, input[type="submit"], input[type="button"]'))
-      .some(el => visible(el) && /^(?:accept|accepteer)(?:\s|$)/i.test(raceButtonText(el)));
-    if (driverAccept || raceDriverHasRealCarStep()) return false;
-    // Alleen het daadwerkelijke uitnodigingsformulier bewijst dat dit een Leader-scherm is.
-    if (gameRoot.querySelector('input[name="racer2"], input[name="driver"]')) return true;
-    if (raceFindSendInviteButton() && /please\s+fill\s+in\s+the\s+names|you\s+can\s+start\s+a\s+race|je\s+kan\s+hier\s+een\s+race\s+starten/i.test(body)) return true;
-    return false;
+  function raceDriverRoot(){
+    return document.querySelector('#game_container')||document.querySelector('#game_container_wrapper, main');
   }
-
+  function raceDriverOnRacePage(){
+    const root=raceDriverRoot();
+    return !!root && (/races\.php/i.test(String(location.href||'')) || /modulerace/i.test(String(root.className||'')));
+  }
+  function raceDriverVisible(el){
+    return !!el&&!el.disabled&&!el.closest('#mrbGoldMenu,#geneoSuperMenu')&&(el.offsetParent!==null||!!el.getClientRects?.().length);
+  }
+  function raceDriverText(){
+    return String(raceDriverRoot()?.innerText||'').replace(/\s+/g,' ').trim();
+  }
+  function raceDriverFindAccept(){
+    if(!raceDriverOnRacePage())return null;
+    return [...raceDriverRoot().querySelectorAll('a,button,input[type="submit"],input[type="button"]')].find(el=>
+      raceDriverVisible(el)&&/^(?:accept|accepteer|accepteren)(?:\s+(?:(?:the|de)\s+)?(?:invitation|uitnodiging|race))?[!.]?$/i.test(raceButtonText(el))&&
+      !/travel|CityId=/i.test(String(el.getAttribute('href')||'')+' '+String(el.getAttribute('onclick')||'')))||null;
+  }
   function raceDriverHasRealCarStep(){
-    const body = String(document.body?.innerText || '').replace(/\s+/g,' ').trim();
-    return /select\s*our\s*car\s*for\s*the\s*race|selecteer\s*je\s*auto\s*voor\s*de\s*race|kies\s*je\s*auto\s*voor\s*de\s*race/i.test(body);
+    if(!raceDriverOnRacePage())return false;
+    return /(?:select|choose|pick)\s+(?:your|our|a|the)\s+car\s+(?:(?:for|to enter)\s+(?:the|this)\s+race|to\s+race)|(?:selecteer|kies)\s+(?:je|jouw|uw|een|de)\s+auto\s+(?:voor\s+(?:de|deze)\s+race|om\s+mee\s+te\s+racen|waarmee\s+je\s+wilt\s+racen)/i.test(raceDriverText());
+  }
+  function raceIsLeaderPage(){
+    if(!raceDriverOnRacePage())return false;
+    if(raceDriverFindAccept()||raceDriverHasRealCarStep()||alreadyAcceptedMsg(raceDriverText()))return false;
+    const root=raceDriverRoot(),body=raceDriverText();
+    if([...root.querySelectorAll('input[name="racer2"],input[name="driver"]')].some(raceDriverVisible))return true;
+    return /je\s*kan\s*hier\s*een\s*race\s*starten|you\s*can\s*start\s*a\s*race|please\s+fill\s+in\s+the\s+names/i.test(body);
+  }
+  function raceDriverCarControls(){
+    if(!raceDriverHasRealCarStep())return null;
+    const root=raceDriverRoot();
+    const selects=[...root.querySelectorAll('select')].filter(el=>raceDriverVisible(el)&&el.options?.length);
+    const car=selects.find(el=>/car|auto|vehicle/i.test(String(el.name||'')+' '+String(el.id||'')))||(selects.length===1?selects[0]:null);
+    const radio=[...root.querySelectorAll('input[type="radio"]')].filter(el=>raceDriverVisible(el)&&/car|auto|vehicle/i.test(String(el.name||'')+' '+String(el.id||'')));
+    const input=car||radio.find(el=>el.checked)||radio[0];
+    if(!input)return null;
+    const area=input.form||input.closest('form')||root;
+    const buttons=[...area.querySelectorAll('button,input[type="submit"],input[type="button"],input[type="image"]')].filter(raceDriverVisible);
+    const submit=buttons.find(el=>/^(?:ga|go|ok|select(?: car)?|selecteer(?: auto)?|kies(?: auto)?|ready|gereed|bevestig(?:en)?|submit|race)[!.]?$/i.test(raceButtonText(el)))||
+      (buttons.filter(el=>/^(submit|image)$/i.test(String(el.type||''))).length===1?buttons.find(el=>/^(submit|image)$/i.test(String(el.type||''))):null);
+    return submit?{input,car,submit}:null;
+  }
+  function raceDriverChooseCar(c){
+    if(c.car){
+      const opts=[...c.car.options],opt=opts.find(o=>!o.disabled&&(/willekeurige auto|random car/i.test(o.textContent||'')||(!/^(?:-|0|select|choose|kies|maak|geen|none)?$/i.test(String(o.value||'').trim())&&!/^(?:select|choose|kies|maak een keuze|geen auto|no car)/i.test(String(o.textContent||'').trim()))));
+      if(!opt)return false;
+      if(c.car.value!==opt.value){
+        c.car.value=opt.value;
+        c.car.dispatchEvent(new Event('input',{bubbles:true}));
+        c.car.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+      return c.car.value===opt.value;
+    }
+    if(!c.input.checked)c.input.click();
+    return c.input.checked===true;
   }
 
   function raceDriverLeaveLeaderPage(reason='Leider-pagina gedetecteerd'){
@@ -7889,7 +7928,7 @@ try {
   }
 
   function raceDriverRecoverCancelledInvite(reason='oude Race-uitnodiging verdwenen'){
-    clearDriverReadySince();
+    clearDriverReadyExit();
     driverAcceptedWatch = false;
     driverAcceptedMisses = 0;
     clearRacePlan();
@@ -7915,23 +7954,17 @@ try {
     next(slave_acceptLoop, randomDelay(1500,3000));
   }
 
-  // TEST14: a travel invitation is not an acceptance action.
-  function raceFindDriverAccept($){
-    return $('#game_container a').filter(function(){
-      const text = String($(this).text() || '').replace(/\s+/g, ' ').trim();
-      const target = String(this.getAttribute('href') || '') + ' ' + String(this.getAttribute('onclick') || '');
-      return /^(Accepteer|Accepteren|Accept)$/i.test(text) && !/travel|CityId=/i.test(target);
-    });
-  }
-
-  function slave_acceptLoop(){
+  function slave_acceptLoop(pageAttempt=0){
     raceRegistryState('DRIVER_ACCEPT', 'uitnodiging accepteren');
-    if(!scriptAan) return;
+    if(!scriptAan || raceRole!=='slave') return;
     if (isLoggedOut()) return pauseForGate('slave_acceptLoop: uitgelogd');
-    const $ = $jq();
-    if(!$){ next(slave_acceptLoop, 400); return; }
-
-    const body = document.body.innerText || '';
+    if(unsafeWindow.mrbManualControl?.isPaused?.()){next(slave_acceptLoop,1000);return;}
+    if(!raceDriverOnRacePage()){
+      if(pageAttempt<5)next(()=>slave_acceptLoop(pageAttempt+1),1000);
+      else next(goInfo,1500);
+      return;
+    }
+    const body = raceDriverText();
 
     // Harde rolscheiding: een Driver mag nooit de Leider-pagina bedienen.
     if (raceIsLeaderPage()){
@@ -7974,12 +8007,12 @@ try {
       return;
     }
 
-    const accept = raceFindDriverAccept($);
-    if (accept.length){
+    const accept = raceDriverFindAccept();
+    if (accept){
       driverAcceptedWatch = true;
       driverAcceptedMisses = 0;
-      accept[0].click();
-      next(slave_selectCar, actionDelay());
+      raceSafeClick(accept);
+      next(slave_selectCar, 1500);
       return;
     }
 
@@ -8016,62 +8049,47 @@ try {
     }, randomDelay(5000,10000));
   }
 
-  function slave_selectCar(){
-    raceRegistryState('DRIVER_CAR', 'auto selecteren');
-    if(!scriptAan) return;
+  function slave_selectCar(attempt=0){
+    if(!scriptAan || raceRole!=='slave')return;
     if (isLoggedOut()) return pauseForGate('slave_selectCar: uitgelogd');
-
-    const body = document.body?.innerText || '';
-
-    // Tweede guard voor reeds geplande callbacks: ook hier mag de Driver nooit
-    // een Leider-formulier of de algemene race-auto selecteren.
-    if (raceIsLeaderPage()){
-      raceDriverLeaveLeaderPage('Oude Driver-callback geblokkeerd op Leider-pagina');
-      return;
+    if(unsafeWindow.mrbManualControl?.isPaused?.()){next(()=>slave_selectCar(attempt),1000);return;}
+    raceRegistryState('DRIVER_CAR','auto selecteren');
+    const body=raceDriverText();
+    if(alreadyAcceptedMsg(body)||isTired(body)){slave_acceptLoop();return;}
+    if(raceDriverOnRacePage()&&handleSlaveTravelToRaceCity())return;
+    if(raceIsLeaderPage()){raceDriverLeaveLeaderPage('Driver ziet geen uitnodiging meer');return;}
+    const controls=raceDriverCarControls();
+    if(!controls || !raceDriverChooseCar(controls)){
+      if(attempt>=8){raceDriverRecoverCancelledInvite('Autoformulier niet gevonden of geen geldige auto');return;}
+      raceRegistryState('DRIVER_CAR','wacht op autoformulier / geldige auto');
+      next(()=>slave_selectCar(attempt+1),1000);return;
     }
-
-    const onSelectCar = raceDriverHasRealCarStep();
-
-    if (onSelectCar){
-      raceSelectFirstAvailableCar();
-
-      const submit = Array.from(document.querySelectorAll('input[type="submit"], input[type="button"], button[type="submit"], button'))
-        .find(b => /^(ga|go)$/i.test(String(b.value || b.textContent || '').trim()) || /select|ready|race|kies|bevestig|submit/i.test((b.value || b.textContent || '')))
-        || document.querySelector('input[type="submit"], input[type="button"], button[type="submit"], button');
-
-      if (submit){
-        const form = submit.form || submit.closest('form');
-        next(()=>{
-          if(!scriptAan) return;
-          raceSelectFirstAvailableCar();
-          try{ submit.focus(); }catch{}
-          let submitted = false;
-          try{
-            if (form && typeof form.requestSubmit === 'function'){
-              form.requestSubmit(submit);
-              submitted = true;
-            }
-          }catch{}
-          if (!submitted){
-            try{ submit.click(); submitted = true; }catch{}
-          }
-          if (!submitted && form){
-            try{ form.submit(); submitted = true; }catch{}
-          }
-
-          driverAcceptedWatch = true;
-          driverAcceptedMisses = 0;
-          // Zet direct ook de onafhankelijke hard-exit klaar. Zodra de bevestigingspagina
-          // zichtbaar is, kan geen andere Race-callback deze terugkeer meer blokkeren.
-          driverReadyHardExit('Auto bevestigd; Driver verlaat Race altijd naar Mijn Account');
-          // De onafhankelijke Driver-exit hierboven is nu de enige eigenaar van deze
-          // terugkeer. Daardoor kan een andere Race-callback hem niet meer annuleren.
-        }, actionDelay());
-        return;
+    next(()=>{
+      if(!scriptAan||raceRole!=='slave')return;
+      if(isLoggedOut())return pauseForGate('Race Driver: uitgelogd voor auto-inzet');
+      if(unsafeWindow.mrbManualControl?.isPaused?.()){next(()=>slave_selectCar(attempt),1000);return;}
+      const live=raceDriverCarControls();
+      if(!live||!raceDriverChooseCar(live)||!live.submit.isConnected){
+        if(attempt>=8){raceDriverRecoverCancelledInvite('Autoformulier bleef wijzigen');return;}
+        next(()=>slave_selectCar(attempt+1),1000);return;
       }
-    }
-
-    next(slave_selectCar, randomDelay(5000,10000));
+      if(!raceSafeClick(live.submit)){
+        if(attempt>=8){raceDriverRecoverCancelledInvite('Auto kon niet worden bevestigd');return;}
+        next(()=>slave_selectCar(attempt+1),1000);return;
+      }
+      driverAcceptedWatch=true;driverAcceptedMisses=0;
+      raceRegistryState('DRIVER_CAR','auto verzonden; wacht op serverbevestiging');
+      let checks=0;
+      function verify(){
+        if(!scriptAan||raceRole!=='slave')return;
+        if(isLoggedOut())return pauseForGate('Race Driver: uitgelogd bij bevestiging');
+        const text=raceDriverText();
+        if(alreadyAcceptedMsg(text)||isTired(text)){slave_acceptLoop();return;}
+        if(++checks>=12){raceDriverRecoverCancelledInvite('Auto-inzet nog niet bevestigd; race opnieuw controleren');return;}
+        next(verify,1000);
+      }
+      next(verify,1000);
+    },1000);
   }
 
   // ------------------ AVAILABILITY (gedeeld) ------------------
@@ -8236,23 +8254,9 @@ try {
       clearAll();
       clearRacePlan(); // echte nieuwe start = opnieuw 1x info-sync
 
-      const $ = $jq && $jq();
-      if (raceRole === 'slave' && $) {
-        if (raceIsLeaderPage()) {
-          raceDriverLeaveLeaderPage('Start geblokkeerd op Leider-pagina');
-          return;
-        }
-        if (raceDriverHasRealCarStep()) {
-          slave_selectCar();
-          return;
-        }
-        if (handleSlaveTravelToRaceCity()) return;
-        const accept = raceFindDriverAccept($);
-        if (accept.length) {
-          accept[0].click();
-          next(slave_selectCar, randomDelay(1500,4000));
-          return;
-        }
+      if(raceRole==='slave' && raceDriverOnRacePage() && (raceDriverHasRealCarStep()||raceDriverFindAccept())){
+        slave_acceptLoop();
+        return;
       }
 
       bootstrapRaceIdle();
@@ -8321,19 +8325,9 @@ try {
       clearAll();
       clearRacePlan(); // master start = opnieuw 1x info-sync
 
-      const $ = $jq && $jq();
-      if (raceRole === 'slave' && $) {
-        if ($('#game_container:contains("Select our car for the race")').length) {
-          slave_selectCar();
-          return;
-        }
-        if (handleSlaveTravelToRaceCity()) return;
-        const accept = raceFindDriverAccept($);
-        if (accept.length) {
-          accept[0].click();
-          next(slave_selectCar, randomDelay(1500,4000));
-          return;
-        }
+      if(raceRole==='slave' && raceDriverOnRacePage() && (raceDriverHasRealCarStep()||raceDriverFindAccept())){
+        slave_acceptLoop();
+        return;
       }
 
       bootstrapRaceIdle();
@@ -16430,6 +16424,7 @@ paint();
   const K_PREVIEW_LIST='mrb_heist_preview_list_v1';
   const K_PREVIEW_USED='mrb_heist_preview_used_v1';
   const K_PREVIEW_START='mrb_heist_preview_start_v1';
+  const K_PREVIEW_PROBE='mrb_heist_preview_probe_v1';
   const K_DRIVER='race_partner_name';
   const K_MIG='mrb_heist_560_com_clean_done';
   const K_INVITE_PENDING='mrb_heist_5812_invite_pending';
@@ -16552,6 +16547,7 @@ paint();
     const wait=parseTimer(raw);
     if(!(wait>0))return false;
     confirmPreviewStart();
+    rememberPreviewList();
     phase='cooldown';
     try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist servercooldown');}catch(_){}
     acceptChecks=0;
@@ -16599,13 +16595,59 @@ paint();
   function previewRead(key,fallback){
     try{const raw=get(key,fallback);return typeof raw==='string'?JSON.parse(raw):raw;}catch(_){return fallback;}
   }
+  function parsePreviewCities(t){
+    // Read the explicit server list, never assume that the full city list is free.
+    const positive=/(?:You might want to try your luck in|Je kunt je geluk proberen in)\s*[:\-]?\s*/i;
+    const negative=/(?:may not do an? heist in the following cities|(?:cannot|can not|can't) (?:do|plan) an? heist in the following cities|(?:mag|kunt|kan)(?:\s+je)?\s+geen\s+heist(?:\s+meer)?(?:\s+doen)?\s+in(?:\s+de)?\s+volgende\s+steden)\s*[:\-]?\s*/i;
+    function readAfter(re){
+      const m=re.exec(t);if(!m)return null;
+      let rest=t.slice(m.index+m[0].length).trim(),found=[];
+      for(let i=0;i<CITIES.length;i++){
+        const c=CITIES.find(city=>new RegExp('^'+city.replace(' ','\\s+')+'\\b','i').test(rest));
+        if(!c)break;
+        found.push(c);
+        rest=rest.replace(new RegExp('^'+c.replace(' ','\\s+')+'\\b','i'),'').replace(/^(?:\s|[,;\/]|\b(?:en|and)\b)*/i,'');
+      }
+      return found.length?[...new Set(found)]:null;
+    }
+    const available=readAfter(positive),blocked=readAfter(negative);
+    if(available || blocked)return CITIES.filter(c=>(!available||available.includes(c))&&(!blocked||!blocked.includes(c)));
+    return null;
+  }
+  function previewGroupVisible(){
+    const root=heistVisibleRoot(),cls=String(root?.className||'');
+    return /modulegroupcrimes/i.test(cls)||!!document.querySelector('#module_GroupCrimes,.moduleGroupCrimes')||/^(?:GROEPSMISDADEN|GROUP CRIMES)\b/i.test(heistVisibleText());
+  }
   function rememberPreviewList(){
-    if(role()!=='leader'||!onGroup())return;
-    const t=heistVisibleText();
-    const m=t.match(/(?:You might want to try your luck in|Je kunt je geluk proberen in)\s*[:\-]?\s*([^|]+?)(?=(?:Georganiseerde Misdaad|Mega OC|Overval een zaak|$))/i);
-    if(!m)return;
-    const list=CITIES.filter(c=>new RegExp('\\b'+c.replace(' ','\\s+')+'\\b','i').test(m[1]));
-    if(list.length)set(K_PREVIEW_LIST,{list,at:Date.now()});
+    if(role()!=='leader'||!previewGroupVisible())return false;
+    const list=parsePreviewCities(heistVisibleText());
+    if(list===null)return false;
+    const prior=previewRead(K_PREVIEW_LIST,null);
+    if(!prior||JSON.stringify(prior.list)!==JSON.stringify(list)||Date.now()-Number(prior.at||0)>60000)set(K_PREVIEW_LIST,{list,at:Date.now(),server:true});
+    return true;
+  }
+  function previewCanNavigate(){
+    const cc=unsafeWindow.mrbV9CrimesCars?.state?.();
+    return enabled()&&role()==='leader'&&!unsafeWindow.mrbManualControl?.isPaused?.()&&!unsafeWindow.mrbSessionSafeMode?.active?.()&&!unsafeWindow.mrbServerBackoff?.active?.()&&!unsafeWindow.mrbGroupTransaction?.active?.()&&!unsafeWindow.mrbRaceTransaction?.active?.()&&!(cc?.busy||cc?.confirmPendingKind||cc?.forcedRetryKind);
+  }
+  function cooldownPreviewProbe(wait){
+    const until=Date.now()+wait, prior=previewRead(K_PREVIEW_PROBE,null),snap=previewRead(K_PREVIEW_LIST,null);
+    if(role()!=='leader'||wait<20000||!onInfo()||!previewCanNavigate()||!CITIES.some(c=>citySettings()[c]))return false;
+    if(snap?.server&&Date.now()-Number(snap.at||0)<120000)return false;
+    if(prior&&Math.abs(Number(prior.until||0)-until)<120000)return false;
+    set(K_PREVIEW_PROBE,{until,at:Date.now()});
+    // Exactly one read-only page visit per cooldown; no invitation, travel or start.
+    load('/?module=GroupCrimes');
+    next(()=>{
+      const finish=()=>{
+        if(role()!=='leader'){goInfo();return;}
+        rememberPreviewList();
+        if(previewGroupVisible()&&previewCanNavigate())load('/information.php');
+        next(goInfo,Math.max(1000,until-Date.now()+rand(5000,15000)));
+      };
+      if(!previewGroupVisible()&&previewCanNavigate())next(finish,1500);else finish();
+    },3000);
+    return true;
   }
   function rememberPreviewStart(){
     if(role()!=='leader')return;
@@ -16632,8 +16674,8 @@ paint();
     const recent=c=>Number(used[c]||0)>now-86400000;
     const fresh=snap&&Array.isArray(snap.list)&&Number(snap.at||0)>now-86400000;
     const hasUsed=enabledCities.some(recent);
-    if(!fresh&&!hasUsed)return 'Volgende stad: nog niet bekend';
-    const list=enabledCities.filter(c=>(!fresh||snap.list.includes(c))&&!recent(c));
+    if(!fresh&&!hasUsed)return 'Volgende stad: serverlijst nog niet gelezen';
+    const list=enabledCities.filter(c=>(!fresh||snap.list.includes(c))&&(!recent(c)||(fresh&&Number(snap.at||0)>=Number(used[c]||0))));
     if(!list.length)return 'Volgende stad: nieuwe servercontrole nodig';
     const cur=currentCity();
     const city=list.includes(cur)?cur:list[0];
@@ -16745,7 +16787,7 @@ paint();
     const raw=readHeistTimer();
     if(!raw){phase='wait_timer';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heisttimer niet gevonden');}catch(_){}status('Heisttimer niet gevonden; over 15 sec opnieuw');next(checkAvailability,15000);return;}
     const wait=parseTimer(raw);
-    if(wait>0){confirmPreviewStart();phase='cooldown';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist cooldown');}catch(_){}setInvitePending(false);status(`Heist cooldown: ${raw}`);next(goInfo,wait+rand(5000,15000));return;}
+    if(wait>0){confirmPreviewStart();phase='cooldown';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist cooldown');}catch(_){}setInvitePending(false);status(`Heist cooldown: ${raw}`);if(!cooldownPreviewProbe(wait))next(goInfo,wait+rand(5000,15000));return;}
     if(!/^(Nu|Now|Ready)$/i.test(raw)){phase='wait_timer';try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist niet runnable');}catch(_){}status(`Heiststatus: ${raw}`);next(checkAvailability,10000);return;}
     if(role()==='leader'){
       try{unsafeWindow.mrbGroupTransaction?.acquire?.('heist','READY');}catch(_){}
@@ -17062,7 +17104,7 @@ paint();
     const cs=citySettings();
     block.innerHTML=`<div class="gm-block-header"><div class="gm-block-title">Heist</div><div class="gm-block-tools"><button class="gm-min">↧</button></div></div><div class="gm-block-body"><div class="gm-row" style="align-items:center;gap:8px"><button data-heist-toggle class="gm-btn">Start</button><div data-heist-state class="gm-status" style="margin:0">Uit</div></div><div style="margin-top:6px"><label><input type="radio" name="mrb-heist-role" value="leader"> Leider</label> <label><input type="radio" name="mrb-heist-role" value="driver"> Driver</label></div><div style="margin-top:6px;font-size:11px"><b>Driver:</b> <span data-heist-driver>-</span></div><div data-heist-status style="margin-top:5px;font-size:11px;color:#d8c98f">Gestopt</div><div data-heist-preview style="margin-top:4px;font-size:11px;color:#d8c98f"></div><div data-heist-cities-wrap style="margin-top:7px;border-top:1px solid rgba(255,214,102,.16);padding-top:6px"><b style="font-size:11px">Leider: steden gebruiken</b><div style="margin-top:3px">${CITIES.map(c=>`<label style="display:inline-flex;align-items:center;gap:4px;width:47%;margin:2px 0"><input type="checkbox" data-heist-city="${c}" ${cs[c]?'checked':''}> ${c}</label>`).join('')}</div></div></div>`;
     root.appendChild(block);
-    const render=()=>{const on=enabled(),r=role();block.querySelector('[data-heist-toggle]').textContent=on?'Stop':'Start';block.querySelector('[data-heist-state]').textContent=on?`Actief · ${r==='leader'?'Leider':'Driver'}`:'Uit';block.querySelector('[data-heist-driver]').textContent=driverName();block.querySelector('[data-heist-status]').textContent=on?String(get(K_STATUS,'Wachten op controle')):'Gestopt';const preview=block.querySelector('[data-heist-preview]');preview.textContent=on&&r==='leader'&&(/cooldown/i.test(String(get(K_STATUS,'')))||phase==='cooldown'||travelTarget)?nextHeistPreview():'';preview.style.display=preview.textContent?'':'none';block.querySelector('[data-heist-cities-wrap]').style.display=r==='leader'?'block':'none';block.classList.toggle('gm-block-active',on);block.querySelectorAll('input[name="mrb-heist-role"]').forEach(x=>x.checked=x.value===r);};
+    const render=()=>{const on=enabled(),r=role();if(on&&r==='leader'&&previewGroupVisible())rememberPreviewList();block.querySelector('[data-heist-toggle]').textContent=on?'Stop':'Start';block.querySelector('[data-heist-state]').textContent=on?`Actief · ${r==='leader'?'Leider':'Driver'}`:'Uit';block.querySelector('[data-heist-driver]').textContent=driverName();block.querySelector('[data-heist-status]').textContent=on?String(get(K_STATUS,'Wachten op controle')):'Gestopt';const preview=block.querySelector('[data-heist-preview]');preview.textContent=on&&r==='leader'&&(/cooldown/i.test(String(get(K_STATUS,'')))||phase==='cooldown'||travelTarget)?nextHeistPreview():'';preview.style.display=preview.textContent?'':'none';block.querySelector('[data-heist-cities-wrap]').style.display=r==='leader'?'block':'none';block.classList.toggle('gm-block-active',on);block.querySelectorAll('input[name="mrb-heist-role"]').forEach(x=>x.checked=x.value===r);};
     block.querySelector('.gm-min').onclick=()=>block.classList.toggle('gm-collapsed');
     function setEnabled(on){
       on=on===true;
