@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST31H SLOTS BET
-// @version      6.0.0-test31H-slots-bet
+// @name         MRB Gold NL TEST31K OBAY SELL PLACEMENT LEASE
+// @version      6.0.0-test31K-obay-sell-placement-lease
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -898,6 +898,7 @@ class MRBPerfMutationObserver extends MutationObserver {
     function acquire(who,nextPhase='starting'){
       who=normOwner(who);
       if(!who)return false;
+      if(unsafeWindow.mrbObaySeller?.active?.()===true)return false;
       if(owner && owner!==who)return false;
       const now=Date.now();
       if(!owner){owner=who;since=now;}
@@ -919,8 +920,8 @@ class MRBPerfMutationObserver extends MutationObserver {
       try{unsafeWindow.mrbFlightRecorder?.add?.('GROUP_OWNER_RELEASE',{owner:old,phase:oldPhase,reason:String(reason||'')});}catch(_){}
       return true;
     }
-    function canStart(who){who=normOwner(who);return !!who && (!owner || owner===who);}
-    function blocked(who){who=normOwner(who);return !!owner && owner!==who;}
+    function canStart(who){who=normOwner(who);return !!who && !unsafeWindow.mrbObaySeller?.active?.() && (!owner || owner===who);}
+    function blocked(who){who=normOwner(who);return unsafeWindow.mrbObaySeller?.active?.()===true || (!!owner && owner!==who);}
     unsafeWindow.mrbGroupTransaction=Object.freeze({
       version:'6.0.0-test20b', acquire,touch,release,canStart,blocked,
       owner:()=>owner, active:()=>!!owner, state:snapshot
@@ -1300,6 +1301,9 @@ class MRBPerfMutationObserver extends MutationObserver {
       // Tijdens handmatige bediening blijven timers actief, maar geen enkele
       // gewone module mag de door de speler gekozen pagina vervangen.
       if (!meta?.manualPauseBypass && unsafeWindow.mrbManualControl?.isPaused?.()) return true;
+      // Verkoop bezit de pagina alleen bij het invullen en verzenden van het formulier.
+      try { if (!source.startsWith('obay-sell') && unsafeWindow.mrbObaySeller?.active?.()) return true; } catch(_) {}
+
 
       // TEST5: Race bezit de pagina uitsluitend tijdens de korte eigen klikstap.
       // Crimes/Cars mag nooit door een stale Race-state worden tegengehouden.
@@ -1894,8 +1898,8 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
     {
       id:'overige',
       title:'Overige',
-      ids:['xx-fill-lackey','xx-bullets','13-obay-bullets','10-milestones'],
-      titles:['Fill lackey','Bullets','Obay Kogels','Milestones']
+      ids:['xx-fill-lackey','xx-bullets','13-obay-bullets','13-obay-sell','10-milestones'],
+      titles:['Fill lackey','Bullets','Obay Kogels','Obay Kogels verkopen','Milestones']
     }
   ];
 
@@ -3580,6 +3584,7 @@ function _normTitle(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g
 
   async function tick() {
     if (!enabled() || busy) return;
+    if(unsafeWindow.mrbObaySeller?.active?.()===true){schedule(1000);return;}
     const sessionBatch = unsafeWindow.mrbHeistSessionBatch;
     if (sessionBatch?.managed?.() === true && sessionBatch?.allows?.('spot') !== true) {
       setStatus('SESSION_WAIT', 'Sessie Manager: Spot Overval wacht op Race of Heist.');
@@ -6801,7 +6806,13 @@ try {
 
   const next = (fn, ms)=>{
     if(loopTimer) clearTimeout(loopTimer);
-    loopTimer = setTimeout(fn, Math.max(0, ms || 0));
+    loopTimer = setTimeout(()=>{
+      if(unsafeWindow.mrbObaySeller?.active?.()===true){
+        // Keep the scheduled callback, not a half-started Race state.
+        next(fn,1000);return;
+      }
+      fn();
+    }, Math.max(0, ms || 0));
   };
   const clearAll = ()=>{
     if(loopTimer) clearTimeout(loopTimer);
@@ -6993,6 +7004,7 @@ try {
   }
 
   function bootstrapRaceIdle(){
+    if(unsafeWindow.mrbObaySeller?.active?.()===true){next(bootstrapRaceIdle,1000);return;}
     if(!scriptAan) return;
     if (isLoggedOut()) return pauseForGate('bootstrapRaceIdle: uitgelogd');
 
@@ -7373,6 +7385,7 @@ try {
   // ===================================================================
 
   function goInfo(){
+    if(unsafeWindow.mrbObaySeller?.active?.()===true){next(goInfo,1000);return;}
     if(!scriptAan) return;
     if (isLoggedOut()) return pauseForGate('goInfo: uitgelogd');
     // 5.8.45: zodra Race bewust terugkeert naar Mijn Account is de lopende
@@ -7589,6 +7602,7 @@ try {
   }
 
   function leader_startRace(){
+    if(unsafeWindow.mrbObaySeller?.active?.()===true){next(leader_startRace,1000);return;}
     if(homeBeforeRace()) return;
     raceRegistryState('LEADER_OPEN', 'racepagina openen');
     if(!scriptAan) return;
@@ -7852,6 +7866,7 @@ try {
   }
 
   function slave_startRace(){
+    if(unsafeWindow.mrbObaySeller?.active?.()===true){next(slave_startRace,1000);return;}
     raceRegistryState('DRIVER_OPEN', 'uitnodiging openen');
     if(!scriptAan) return;
     if (isLoggedOut()) return pauseForGate('slave_startRace: uitgelogd');
@@ -8001,6 +8016,7 @@ try {
 
   // ------------------ AVAILABILITY (gedeeld) ------------------
   function checkAvailability(fromInfoSync=false){
+    if(unsafeWindow.mrbObaySeller?.active?.()===true){next(()=>checkAvailability(fromInfoSync),1000);return;}
     raceRegistryState('CHECK_TIMER', 'Race-timer controleren');
     if(!scriptAan) return;
     if (isLoggedOut()) return pauseForGate('checkAvailability: uitgelogd');
@@ -8087,6 +8103,7 @@ try {
   // De dispatcher mag Race pas als geaccepteerd beschouwen wanneer deze functie
   // daadwerkelijk bestaat en een geldige wake heeft ingepland/uitgevoerd.
   function unifiedRaceWake(source='unified-dispatcher'){
+    if(unsafeWindow.mrbObaySeller?.active?.()===true)return false;
     if(!scriptAan || isLoggedOut()) return false;
     if(homeTrip) return true;
 
@@ -8157,8 +8174,9 @@ try {
     paint();
 
     if (scriptAan){
-      raceRegistryState('STARTING', 'module gestart');
       clearAll();
+      if(unsafeWindow.mrbObaySeller?.active?.()===true){clearRacePlan();raceRegistryState('IDLE','Wacht op Obay-plaatsing');next(bootstrapRaceIdle,1000);return;}
+      raceRegistryState('STARTING', 'module gestart');
       clearRacePlan(); // echte nieuwe start = opnieuw 1x info-sync
 
       if(raceRole==='slave' && raceDriverOnRacePage() && (raceDriverHasRealCarStep()||raceDriverFindAccept())){
@@ -10712,6 +10730,7 @@ paint();
 
   function tick(){
     if (!running) return;
+    if(unsafeWindow.mrbObaySeller?.active?.()===true && !jailReleasePending)return;
 
     if (isLoggedOut()){
       gatePause('Gate gedetecteerd');
@@ -11728,6 +11747,569 @@ paint();
 })();
 
 // =====================================================================
+// OBAY KOGELS VERKOPEN — centrale dispatcher, één korte plaatsingsfase.
+// Wachten op veilinguitslag is passief: geen navigatie, geen eigen loop.
+// =====================================================================
+;(function ObayBulletSeller(){
+  'use strict';
+  const K_CFG='mrb_obay_sell_config_v1', K_JOB='mrb_obay_sell_job_v1', K_LAST='mrb_obay_sell_last_v1';
+  const ADD='/?module=Obay&action=add&type=10', INFO='/information.php';
+  const PACKS=[1000,2000,3000], MAX_PLACEMENT_MS=25000, MAX_FAILS=3, WAIT_MARGIN=10*60000;
+  const DEFAULT={pack:3000,price:'',minutes:30,count:1,reserve:0,mode:'count',anon:true,retry:true};
+  const norm=v=>String(v??'').replace(/\s+/g,' ').trim();
+  const fold=v=>norm(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const money=n=>'$ '+Number(n||0).toLocaleString('nl-NL');
+  const readJSON=(k,fallback)=>{try{const raw=GM_Get(k,'');return (typeof raw==='string'?JSON.parse(raw):raw)||fallback;}catch(_){return fallback;}};
+  function parseAmount(v){
+    const s=norm(v).toLowerCase().replace(/^\$\s*/,'');
+    if(!s)return null;
+    const suffix=/^(\d+(?:[.,]\d+)?)([kmb])$/.exec(s);
+    const n=suffix?Number(suffix[1].replace(',','.'))*({k:1000,m:1000000,b:1000000000}[suffix[2]]):
+      /^\d+$/.test(s)||/^\d{1,3}([., ])\d{3}(?:\1\d{3})*$/.test(s)?Number(s.replace(/[., ]/g,'')):NaN;
+    const rounded=Math.round(n);return Number.isSafeInteger(rounded)&&n>=0&&Math.abs(n-rounded)<1e-6?rounded:null;
+  }
+  function configError(c){
+    if(!c||!PACKS.includes(c.pack))return 'Kies een pakket van 1.000, 2.000 of 3.000 kogels.';
+    if(!Number.isSafeInteger(c.price)||c.price<=0)return 'Vul een geldige minimumprijs in, bijvoorbeeld 1950000 of 1950k.';
+    if(!Number.isInteger(c.minutes)||c.minutes<1||c.minutes>59)return 'Kies een veilingduur van 1 t/m 59 minuten.';
+    if(!['count','reserve'].includes(c.mode))return 'Kies wanneer de verkoopreeks moet stoppen.';
+    if(c.mode==='count'&&(!Number.isInteger(c.count)||c.count<1||c.count>1000))return 'Kies 1 t/m 1000 pakketten.';
+    if(!Number.isSafeInteger(c.reserve)||c.reserve<0)return 'Vul een geldige minimumvoorraad in (0 of meer).';
+    if(typeof c.anon!=='boolean'||typeof c.retry!=='boolean')return 'Controleer anonimiteit en opnieuw aanbieden.';
+    return '';
+  }
+  function configValid(c){return !configError(c);}
+  let cfg={...DEFAULT,...readJSON(K_CFG,{})};
+  let job=readJSON(K_JOB,null);
+  if(job&&(!configValid(job.config)||!['READY','WAIT_RESULT','WAIT_EXISTING'].includes(job.phase)||!Number.isInteger(job.done)||job.done<0||typeof job.id!=='string')){job=null;GM_Set(K_JOB,'');}
+  // Only an already committed click can be resumed in WAIT_RESULT;
+  // transient form phases never survive a refresh.
+  let last=readJSON(K_LAST,{done:0,pack:0,status:'Uit'});
+  let stage='',deadline=0,stageAt=0,nextAt=0,lastPollAt=0,stock=null,baseResult=null,baseError=false,baselinePending=false,verdictPending=false,verdictExtra=null;
+  let formRetries=0,confirmClicked=false,fetchEpoch=0,interruptReason='',returnPending=false,returnAttempts=0;
+  let status=job?(job.phase==='READY'?'Wacht op centrale beurt':'Wacht op veilinguitslag'):last.status||'Uit';
+
+  const block=addBlock(`
+    <h4>Obay Kogels verkopen</h4>
+    <div class="gm-row" style="align-items:center;gap:6px;">
+      <button id="obsToggle" class="gm-btn">Start</button>
+      <div id="obsState" class="gm-status" style="margin:0;"></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr minmax(75px,110px);gap:6px;margin-top:8px;align-items:center;">
+      <label for="obsPack">Kogels per pakket</label>
+      <select id="obsPack"><option value="1000">1.000</option><option value="2000">2.000</option><option value="3000">3.000</option></select>
+      <label for="obsPrice">Minimumprijs per pak ($)</label>
+      <input id="obsPrice" type="text" inputmode="decimal" placeholder="bv. 2100k" autocomplete="off" style="width:100%;min-width:0;">
+      <label for="obsMinutes">Veilingduur (min)</label>
+      <input id="obsMinutes" type="number" min="1" max="59" step="1" style="width:100%;min-width:0;">
+      <label for="obsMode">Stop bij</label>
+      <select id="obsMode"><option value="count">Aantal verkopen</option><option value="reserve">Minimumvoorraad</option></select>
+      <label for="obsCount">Aantal pakketten</label>
+      <input id="obsCount" type="number" min="1" max="1000" step="1" style="width:100%;min-width:0;">
+      <label for="obsReserve">Min. kogels over</label>
+      <input id="obsReserve" type="text" inputmode="numeric" placeholder="0" autocomplete="off" style="width:100%;min-width:0;">
+    </div>
+    <label style="display:block;margin-top:6px;"><input type="checkbox" id="obsAnon"> Anoniem verkopen</label>
+    <label style="display:block;margin-top:4px;"><input type="checkbox" id="obsRetry"> Niet verkocht: opnieuw aanbieden (max. 3 retries)</label>
+    <div id="obsProgress" style="margin-top:7px;font-size:12px;"></div>
+    <div id="obsStatus" style="margin-top:3px;font-size:11px;opacity:.9;"></div>
+    <div style="margin-top:4px;font-size:11px;opacity:.75;">Zelfde pakket en prijs bij iedere veiling. Stop annuleert geen reeds geplaatste veiling.</div>
+  `,'13-obay-sell');
+  const el=id=>block.querySelector('#'+id);
+  const fields=['obsPack','obsPrice','obsMinutes','obsMode','obsCount','obsReserve','obsAnon','obsRetry'];
+  const initial=job?.config||cfg;
+  el('obsPack').value=String(initial.pack);
+  el('obsPrice').value=String(initial.price??'');
+  el('obsMinutes').value=String(initial.minutes);
+  el('obsMode').value=initial.mode;
+  el('obsCount').value=String(initial.count);
+  el('obsReserve').value=String(initial.reserve);
+  el('obsAnon').checked=!!initial.anon;
+  el('obsRetry').checked=!!initial.retry;
+  function paint(msg){
+    if(msg!==undefined)status=String(msg);
+    const button=job?'Stop':'Start',badge=job?'<span class="ok">ACTIEF</span>':'<span class="bad">UIT</span>';
+    if(el('obsToggle').textContent!==button)el('obsToggle').textContent=button;
+    if(el('obsState').innerHTML!==badge)el('obsState').innerHTML=badge;
+    for(const id of fields)el(id).disabled=!!job;
+    if(!job)el('obsCount').disabled=el('obsMode').value==='reserve';
+    const p=job||last;
+    const count=job?.config?.mode==='count'?' / '+job.config.count:'';
+    const pack=job?.config?.pack||last.pack||0;
+    el('obsProgress').textContent='Verkocht: '+(p.done||0)+count+' pakketten · '+((p.done||0)*pack).toLocaleString('nl-NL')+' kogels'+(stock!==null?' · Voorraad '+stock.toLocaleString('nl-NL'):'');
+    if(el('obsStatus').textContent!==status)el('obsStatus').textContent=status;
+  }
+  function readConfig(){
+    return {pack:Number(el('obsPack').value),price:parseAmount(el('obsPrice').value),minutes:Number(el('obsMinutes').value),
+      count:Number(el('obsCount').value),reserve:parseAmount(el('obsReserve').value||'0'),mode:el('obsMode').value,
+      anon:el('obsAnon').checked,retry:el('obsRetry').checked};
+  }
+  function saveSettings(){
+    if(job)return;
+    cfg={...readConfig(),price:String(el('obsPrice').value),reserve:String(el('obsReserve').value||'0')};
+    GM_Set(K_CFG,JSON.stringify(cfg));paint();
+  }
+  fields.forEach(id=>el(id).addEventListener('change',saveSettings));
+  function persist(){
+    const raw=job?JSON.stringify(job):'';
+    GM_Set(K_JOB,raw);
+    return String(GM_Get(K_JOB,''))===raw;
+  }
+  function route(){
+    const raw=String(location.hash||location.search||'').replace(/^#/,'');
+    try{const u=new URL(raw||location.href,location.origin);return u.searchParams;}catch(_){return new URLSearchParams();}
+  }
+  function onAdd(){
+    const p=route();
+    return fold(p.get('module'))==='obay'&&fold(p.get('action'))==='add'&&p.get('type')==='10';
+  }
+  function onAnyObay(){return fold(route().get('module'))==='obay';}
+  function root(){return document.querySelector('#module_Obay')||document.querySelector('#game_container');}
+  function onInfo(){return /information\.php/i.test(String(location.href||''));}
+  function infoSnapshot(){
+    if(!onInfo())return null;
+    const r=document.querySelector('#game_container');if(!r)return null;
+    let player='',bullets=null;
+    for(const row of r.querySelectorAll('tr')){
+      const cells=row.querySelectorAll(':scope > th,:scope > td');if(cells.length<2)continue;
+      const label=fold(cells[0].textContent).replace(/[:?]+$/,'').trim();
+      const value=norm(cells[cells.length-1].textContent);
+      if(/^(naam|name|nome)$/.test(label))player=value;
+      if(/^(kogels|bullets|balas)$/.test(label))bullets=parseAmount(value);
+    }
+    return player&&bullets!==null?{player,bullets}:null;
+  }
+  function samePlayer(snap){return snap&&(!job.player||fold(snap.player)===fold(job.player));}
+  function guardReason(){
+    try{
+      if(gm_isGateVisible())return 'Spelpoort / login / clicklimiet';
+      if(unsafeWindow.mrbSessionSafeMode?.active?.())return 'Sessie niet beschikbaar';
+      if(unsafeWindow.mrbManualControl?.isPaused?.())return 'Handmatige pauze';
+      if(unsafeWindow.mrbServerBackoff?.active?.())return 'Serverpauze';
+      if(document.querySelector('#recaptcha-popup, iframe[src*="recaptcha"], iframe[src*="hcaptcha"]'))return 'Captcha';
+      return '';
+    }catch(e){return 'Guard-fout: '+String(e?.message||e);}
+  }
+  function ownerReason(){
+    try{
+      const cc=unsafeWindow.mrbV9CrimesCars?.state?.();
+      if(GM_Get('mrb_obay_bullets_enabled',false))return 'Obay inkopen';
+      if(unsafeWindow.mrbSlotsOwnsPage?.()||GM_Get('slots_auto_on',false))return 'Slots';
+      if(GM_Get('enteren_on',false))return 'Enteren';
+      if(unsafeWindow.mrbGroupTransaction?.active?.())return 'Groepsactie: '+String(unsafeWindow.mrbGroupTransaction?.owner?.()||'actief');
+      if(unsafeWindow.mrbRaceTransaction?.active?.())return 'Race: '+String(unsafeWindow.mrbRaceTransaction?.phase?.()||'actief');
+      if(cc?.running&&cc.busy)return 'Crimes/Cars: '+String(cc.current||'actie');
+      if(cc?.running&&cc.jailReleasePending)return 'Crimes/Cars: gevangenis';
+      if(cc?.running&&cc.confirmPendingKind)return 'Crimes/Cars: bevestiging '+cc.confirmPendingKind;
+      if(cc?.running&&cc.forcedRetryKind)return 'Crimes/Cars: herhaling '+cc.forcedRetryKind;
+      return '';
+    }catch(e){return 'Planner-fout: '+String(e?.message||e);}
+  }
+  function blocked(){return !!guardReason();}
+  function otherPageOwner(){return !!ownerReason();}
+  function active(){return !!stage&&Date.now()<deadline;}
+  function release(leave=true){
+    const owned=!!stage;
+    stage='';deadline=0;baseResult=null;baseError=false;baselinePending=false;fetchEpoch++;
+    if(leave&&owned&&onAnyObay()&&!blocked()){
+      try{unsafeWindow.mrbNavigate?.(INFO,{source:'obay-sell-return',yield:true});}catch(_){}
+    }
+  }
+  function finish(msg,leave=true){
+    if(job)last={done:job.done,pack:job.config.pack,status:msg};
+    else last={...last,status:msg};
+    GM_Set(K_LAST,JSON.stringify(last));job=null;persist();release(leave);verdictExtra=null;verdictPending=false;returnPending=false;returnAttempts=0;
+    paint(msg);
+  }
+  function start(){
+    if(GM_Get('mrb_obay_bullets_enabled',false)){paint('Stop eerst Obay Kogels inkopen.');return;}
+    saveSettings();
+    const c=readConfig();
+    const inputError=configError(c);if(inputError){paint(inputError);return;}
+    job={id:String(Date.now())+'-'+Math.random().toString(36).slice(2,8),config:{...c},done:0,fails:0,busyRetries:0,phase:'READY',player:infoSnapshot()?.player||'',startedAt:Date.now()};
+    last={done:0,pack:c.pack,status:'Wacht op centrale beurt'};nextAt=0;lastPollAt=0;verdictExtra=null;verdictPending=false;interruptReason='';returnPending=false;returnAttempts=0;
+    if(!persist()){job=null;paint('Instellingen konden niet veilig worden opgeslagen; niet gestart.');return;}
+    paint('Wacht op centrale beurt op Mijn Account');
+    if(!onInfo()&&!blocked()&&!otherPageOwner()){
+      try{unsafeWindow.mrbNavigate?.(INFO,{source:'obay-sell-start',yield:true});}catch(_){}
+    }
+    try{unsafeWindow.mrbUnifiedRunnableDispatcher?.dispatch?.();}catch(_){}
+  }
+  el('obsToggle').addEventListener('click',()=>job?finish('Handmatig gestopt · bestaande veiling blijft staan'):start());
+
+  // Source: supplied Obay helper. Exact form controls, not arbitrary fields.
+  function visible(e){return !!e&&e.isConnected&&!e.disabled&&e.offsetParent!==null&&e.getAttribute('aria-disabled')!=='true';}
+  function controls(c){
+    if(!onAdd())return null;
+    const r=root();if(!r)return null;
+    const price=r.querySelector('#obay-minbid-input');
+    const pack=r.querySelector('input[type="radio"][name="obay_bodyguards"][value="'+c.pack+'"]')||r.querySelector('input[type="radio"][value="'+c.pack+'"]');
+    const anon=r.querySelector('input[type="radio"][name="anon"][value="'+(c.anon?'1':'0')+'"]');
+    const hours=r.querySelector('select[name="hours"]'),minutes=r.querySelector('select[name="minutes"]');
+    if(![price,pack,anon,hours,minutes].every(visible))return null;
+    const form=price.form||price.closest('form');
+    if(form&&[pack,anon,hours,minutes].some(e=>e.form&&e.form!==form))return null;
+    return {r,price,pack,anon,hours,minutes,form};
+  }
+  function obs(o,k){try{return typeof o?.[k]==='function'?o[k]():o?.[k];}catch(_){return undefined;}}
+  function setObs(o,k,v){try{if(typeof o?.[k]==='function'){const old=o[k]();o[k](typeof old==='number'?Number(v):String(v));}}catch(_){}}
+  function model(){
+    try{const m=unsafeWindow.omerta?.modules?.Obay?.add,form=obs(m,'form'),bids=obs(m,'bids');return {form,bids,meta:obs(form,'metadata')};}
+    catch(_){return {};}
+  }
+  function setValue(e,v){
+    if(!visible(e))return false;
+    const target=String(v);
+    if(e.value!==target){e.value=target;e.dispatchEvent(new Event('input',{bubbles:true}));if(e.isConnected)e.dispatchEvent(new Event('change',{bubbles:true}));}
+    return e.isConnected&&e.value===target;
+  }
+  function setRadio(e){
+    if(!visible(e))return false;
+    if(!e.checked)e.click();
+    if(e.isConnected&&!e.checked){e.checked=true;e.dispatchEvent(new Event('change',{bubbles:true}));}
+    return e.isConnected&&e.checked===true;
+  }
+  function sliderBounds(r){
+    const range=r.querySelector('#obay_start_bid_range');
+    const slider=r.querySelector('#obay_start_bid');
+    const out={min:50000,max:10000000};
+    if(range){
+      const min=Number(range.getAttribute('min')),max=Number(range.getAttribute('max'));
+      if(min>0&&max>=min)return {min,max};
+    }
+    try{
+      const jq=unsafeWindow.jQuery||unsafeWindow.$;
+      if(slider&&jq&&typeof jq(slider).slider==='function'){
+        const min=Number(jq(slider).slider('option','min')),max=Number(jq(slider).slider('option','max'));
+        if(min>0&&max>=min)return {min,max};
+      }
+    }catch(_){}
+    return out;
+  }
+  function setTimeSelect(e,n){
+    const option=[...(e?.options||[])].find(o=>String(o.value).trim()!==''&&Number(o.value)===n);
+    return setValue(e,option?option.value:n);
+  }
+  function fillTime(f,c){
+    // Setting time may rerender the form. Reacquire fields on the next pulse.
+    const m=model();setObs(m.form,'hours',0);setObs(m.form,'minutes',c.minutes);
+    setTimeSelect(f.hours,0);setTimeSelect(f.minutes,c.minutes);
+  }
+  function fillFields(f,c){
+    if(!setRadio(f.pack)||!setRadio(f.anon))return false;
+    const m=model();setObs(m.meta,'bullets',c.pack);setObs(m.form,'anon',c.anon?1:0);
+    setObs(m.form,'minbid',c.price);setObs(m.bids,'minbid',c.price);
+    try{if(typeof unsafeWindow.obObayApplyMin==='function')unsafeWindow.obObayApplyMin(c.price,true);}catch(_){}
+    try{const jq=unsafeWindow.jQuery||unsafeWindow.$,sl=f.r.querySelector('#obay_start_bid');if(sl&&jq&&typeof jq(sl).slider==='function')jq(sl).slider('value',c.price);}catch(_){}
+    const live=controls(c);if(!live)return false;
+    const range=live.r.querySelector('#obay_start_bid_range');
+    if(range&&visible(range))setValue(range,c.price);
+    setValue(live.price,c.price);
+    return true;
+  }
+  function verify(c){
+    const f=controls(c);
+    if(!f||!f.pack.checked||!f.anon.checked||String(f.hours.value).trim()===''||Number(f.hours.value)!==0||String(f.minutes.value).trim()===''||Number(f.minutes.value)!==c.minutes||parseAmount(f.price.value)!==c.price||f.price.validity?.valid===false)return null;
+    const m=model();
+    const expectations=[[m.meta,'bullets',c.pack],[m.form,'anon',c.anon?1:0],[m.form,'hours',0],[m.form,'minutes',c.minutes]];
+    for(const [obj,key,want] of expectations){
+      let value=obs(obj,key);
+      if(value===undefined||value===null||value==='')continue;
+      if(key==='anon'&&typeof value==='boolean')value=value?1:0;
+      if(String(value).trim()===''||Number(value)!==Number(want))return null;
+    }
+    for(const obj of [m.form,m.bids]){
+      const raw=obs(obj,'minbid');if(raw===undefined||raw===null||raw==='')continue;
+      const n=parseAmount(raw);if(n!==null&&n>0&&n!==c.price)return null;
+    }
+    return f;
+  }
+  function buttonText(e){return fold(e?.value||e?.textContent||'');}
+  function submitButton(f){
+    const scope=f.form||f.r;
+    const found=[...scope.querySelectorAll('button,input[type="submit"],input[type="button"]')].filter(e=>
+      visible(e)&&/^(doorgaan|verder|continue|next|continuar|seguinte|avancar)$/.test(buttonText(e)));
+    return found.length===1?found[0]:null;
+  }
+
+  // Read-only, fresh notification snapshot before submit. No direct writes
+  // to the game, no separate polling loop and no mail-page navigation.
+  function messageList(m){
+    if(!m||(!Array.isArray(m.alert)&&!Array.isArray(m.inbox)))return null;
+    return [...(Array.isArray(m.alert)?m.alert:[]),...(Array.isArray(m.inbox)?m.inbox:[])];
+  }
+  function msgID(m){const s=String(m?.id??'');return /^\d+$/.test(s)&&Number.isSafeInteger(Number(s))?Number(s):null;}
+  function liveMessages(){try{return messageList(unsafeWindow.omerta?.services?.account?.data?.messages)||[];}catch(_){return [];}}
+  async function fetchMessages(){
+    const res=await fetch('/?module=Services.Account',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+    if(!res.ok){
+      if(res.status===403)try{unsafeWindow.mrbServerBackoff?.trip?.('Obay verkoop: HTTP 403 bij meldingen',120000);}catch(_){}
+      throw Error('HTTP '+res.status);
+    }
+    const data=await res.json(),list=messageList(data?.data?.messages||data?.messages);
+    if(!list)throw Error('Geen geldige meldingen');
+    return list;
+  }
+  function msgText(m){return norm((m?.sbj||m?.subject||'')+' '+(m?.msg||m?.message||'')).replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();}
+  function busyMessage(text){
+    const t=fold(text);
+    return /(?:obay|o\s?bay)/.test(t)&&/(?:maar\s+(?:een|1)\s+pak|(?:een|1)\s+pak\s+kogels\s+per\s+keer|only\s+one\s+pack|only\s+1\s+pack|apenas\s+um\s+pacote|so\s+um\s+pacote)/.test(t);
+  }
+  function judge(m,allowOutcome){
+    const text=fold(msgText(m)),subject=fold(m?.sbj||m?.subject||'').replace(/[.!?]+$/,'');
+    if(busyMessage(text))return 'busy';
+    if(!allowOutcome||!/\bobay\b/.test(text))return '';
+    // A placed/created auction is not a sold auction. Match the source's
+    // final result titles, or explicit bullets sold/not sold messages.
+    if(/(?:niet verkocht|not sold|nao (?:foi )?vendido|nao vendid[oa])/.test(text)&&
+       (/^obay\s*[:\-]?\s*(?:voorwerp niet verkocht|item not sold|artigo nao vendido|objeto nao vendido)/.test(subject)||/kogels|bullets|balas/.test(text)))return 'unsold';
+    if(/(?:niet verkocht|not sold|nao (?:foi )?vendido)/.test(text))return '';
+    if(/^obay\s*[:\-]?\s*(?:veiling succesvol|auction successful|leilao bem sucedido|leilao bem-sucedido)$/.test(subject)){
+      if(/\b(?:bodyguard|guardacostas|guarda-costas|weapon|wapen|arma|car|auto|carro)\b/.test(text)&&!/kogels|bullets|balas/.test(text))return '';
+      if(/(?:veiling (?:is )?(?:geplaatst|aangemaakt)|auction (?:has been |was )?(?:created|listed|placed)|leilao (?:foi )?(?:criado|colocado))/.test(text)&&!/(?:\bverkocht\b|\bsold\b|\bvendid[oa]s?\b)/.test(text))return '';
+      return 'sold';
+    }
+    if(/kogels|bullets|balas/.test(text)&&/(?:\bverkocht\b|\bsold\b|\bvendid[oa]s?\b)/.test(text)&&!/(?:gekocht|bought|comprad[oa])/.test(text))return 'sold';
+    return '';
+  }
+  function beginBaseline(){
+    baselinePending=true;baseResult=null;baseError=false;
+    const token=++fetchEpoch,jobID=job.id;
+    fetchMessages().then(list=>{
+      if(!job||job.id!==jobID||token!==fetchEpoch||stage!=='BASELINE')return;
+      const combined=[...list,...liveMessages()];
+      const ids=combined.map(msgID).filter(x=>x!==null);
+      if(combined.length&&!ids.length){baseError=true;}else baseResult=ids.length?Math.max(...ids):0;
+      baselinePending=false;
+    }).catch(()=>{if(job&&job.id===jobID&&token===fetchEpoch){baseError=true;baselinePending=false;}});
+  }
+  function newVerdict(extra,now){
+    const all=[...liveMessages(),...(extra||[])];
+    all.sort((a,b)=>(msgID(a)||0)-(msgID(b)||0));
+    const allow=job.phase==='WAIT_EXISTING'||now>=job.expectedEnd-5000;
+    const early=new Set(job.earlyIds||[]);
+    let dirty=false;
+    for(const m of all){
+      const id=msgID(m);if(id===null||id<=job.base||early.has(id))continue;
+      const verdict=judge(m,true);
+      if(verdict==='busy'&&job.phase==='WAIT_RESULT'&&now-job.submittedAt<=90000)return {kind:'busy',id};
+      if(verdict!=='sold'&&verdict!=='unsold')continue;
+      // Do not mistake a placement acknowledgement for a result later.
+      if(!allow){early.add(id);dirty=true;continue;}
+      if(dirty){job.earlyIds=[...early];persist();}
+      return {kind:verdict,id};
+    }
+    if(dirty){job.earlyIds=[...early];persist();}
+    return null;
+  }
+  function waitingExisting(id){
+    if(!job)return;
+    if(++job.busyRetries>2){finish('Er staat al een pakket op Obay; gestopt na herhaalde blokkade.');return;}
+    job.phase='WAIT_EXISTING';job.earlyIds=[];if(Number.isSafeInteger(id))job.base=Math.max(job.base,id);
+    job.expectedEnd=Date.now();job.waitUntil=Date.now()+job.config.minutes*60000+WAIT_MARGIN;
+    job.earlyFetched=false;job.midFetched=false;job.finalFetched=false;job.finalUntil=0;persist();
+    release(true);paint('Er staat al een pakket online; wacht passief, telt niet mee.');
+  }
+  function requeue(msg){
+    job.phase='READY';job.earlyIds=[];job.base=0;job.submittedAt=0;job.earlyFetched=false;job.midFetched=false;job.finalFetched=false;job.finalUntil=0;
+    nextAt=Date.now()+1500;verdictExtra=null;verdictPending=false;
+    if(!persist()){finish('Voortgang niet veilig opgeslagen; gestopt.');return;}
+    paint(msg);
+  }
+  function acceptVerdict(v){
+    if(v.kind==='busy'){waitingExisting(v.id);return;}
+    if(job.phase==='WAIT_EXISTING'){job.busyRetries=0;requeue('Bestaande veiling afgelopen; eigen reeks kan starten.');return;}
+    if(v.kind==='sold'){
+      job.done++;job.fails=0;job.busyRetries=0;
+      if(job.config.mode==='count'&&job.done>=job.config.count){finish('Gewenst aantal pakketten verkocht.');return;}
+      requeue('Verkoop bevestigd; volgende pakket met dezelfde instellingen.');return;
+    }
+    job.fails++;
+    if(!job.config.retry||job.fails>MAX_FAILS){finish('Pakket niet verkocht; verkoopreeks gestopt.');return;}
+    requeue('Niet verkocht; zelfde pakket en prijs opnieuw aanbieden ('+job.fails+'/'+MAX_FAILS+').');
+  }
+  function fetchVerdict(){
+    if(verdictPending||!job)return;
+    verdictPending=true;const id=job.id,submitted=job.submittedAt,phase=job.phase;
+    fetchMessages().then(list=>{
+      if(job&&job.id===id&&job.submittedAt===submitted&&job.phase===phase)verdictExtra=list;
+    }).catch(()=>{}).finally(()=>{if(job&&job.id===id&&job.submittedAt===submitted&&job.phase===phase)verdictPending=false;});
+  }
+  function waitPulse(now){
+    if(!job||!['WAIT_RESULT','WAIT_EXISTING'].includes(job.phase)||now-lastPollAt<3000)return;
+    lastPollAt=now;
+    const snap=infoSnapshot();
+    // Never use another account's mail. Wait until the dispatcher naturally
+    // gets back to My Account; do not navigate just to read an outcome.
+    if(!snap)return;
+    if(!samePlayer(snap)){finish('Ander account gedetecteerd; verkoopreeks gestopt.',false);return;}
+    stock=snap.bullets;
+    const verdict=newVerdict(verdictExtra,now);
+    if(verdict){acceptVerdict(verdict);return;}
+    if(now>=job.waitUntil){
+      if(!job.finalFetched){job.finalFetched=true;job.finalUntil=now+15000;persist();fetchVerdict();return;}
+      if(now>=job.finalUntil){finish('Geen bevestigde veilinguitslag; controleer Obay handmatig.',false);return;}
+    }else if(job.phase==='WAIT_RESULT'&&!job.earlyFetched&&now>=job.submittedAt+10000&&now<job.expectedEnd-5000){
+      job.earlyFetched=true;persist();fetchVerdict();
+    }else if(!job.midFetched&&now>=job.expectedEnd+5000){
+      job.midFetched=true;persist();fetchVerdict();
+    }
+    const left=Math.max(0,Math.ceil((job.waitUntil-now)/60000));
+    paint((job.phase==='WAIT_EXISTING'?'Wacht op bestaande veiling':'Wacht op verkoopmelding')+' · max. '+left+' min');
+  }
+
+  function scopedDialog(){
+    const d=document.querySelector('.jqi');
+    if(!visible(d))return null;
+    const t=norm(d.querySelector('.jqimessage,.jqistate')?.textContent||'');
+    return t?{d,t}:null;
+  }
+  function ownConfirmation(t){
+    const s=fold(t);
+    return /\b(obay|veiling|auction|leilao|kogels|bullets|balas)\b/.test(s)&&
+      /(?:plaats|aanbied|verkop|sell|list|create|place|vender|colocar|criar|confirm|bevestig)/.test(s)&&
+      /(?:\?|zeker|sure|confirm|bevestig|certeza|confirma)/.test(s)&&
+      !/(?:error|fout|erro|failed|niet genoeg|not enough|insuficiente)/.test(s)&&!busyMessage(s);
+  }
+  function scopedClick(btn){
+    // Only approve a native confirmation that explicitly concerns the auction
+    // being submitted. Never patch confirmAction or accept an unrelated dialog.
+    const w=unsafeWindow,original=w.confirm;
+    let wrapped=false;
+    try{
+      if(typeof original==='function'){
+        w.confirm=function(msg){return ownConfirmation(msg)?true:original.call(w,msg);};wrapped=true;
+      }
+      btn.click();
+    }finally{if(wrapped)try{w.confirm=original;}catch(_){}}
+  }
+  function submit(now){
+    const f=verify(job.config),btn=f&&submitButton(f);
+    if(!f||!btn||blocked()||otherPageOwner()||!onAdd()||baseResult===null){finish('Formulier niet meer volledig bevestigd; niets geplaatst.');return;}
+    // Commit the wait state BEFORE the single click; reload can never repeat it.
+    job.phase='WAIT_RESULT';job.earlyIds=[];job.base=baseResult;job.submittedAt=now;
+    job.expectedEnd=now+job.config.minutes*60000;job.waitUntil=job.expectedEnd+WAIT_MARGIN;
+    job.earlyFetched=false;job.midFetched=false;job.finalFetched=false;job.finalUntil=0;
+    if(!persist()){finish('Wachtstatus niet veilig opgeslagen; niets geplaatst.');return;}
+    stage='SUBMIT';stageAt=now;deadline=now+8000;confirmClicked=false;verdictExtra=null;verdictPending=false;
+    paint('Veiling verzonden; controleer reactie van het spel.');
+    try{scopedClick(btn);}catch(_){release(true);paint('Klikstatus onzeker; wacht passief op uitslag, geen herhaling.');}
+  }
+  function placementPulse(now){
+    if(!job||!stage)return;
+    const reason=guardReason()||ownerReason();
+    if(reason){
+      interruptReason=reason;
+      try{console.warn('[MRB Obay Sell] Plaatsing onderbroken:',{reason,stage,phase:job.phase});}catch(_){}
+      release(false);
+      if(job.phase==='READY'){
+        returnPending=true;nextAt=now+2000;
+        paint('Plaatsing onderbroken: '+reason+' · hervat na vrije planner.');
+      }else paint('Wacht op veilinguitslag; plaatsing niet herhaald ('+reason+').');
+      return;
+    }
+    if(now>=deadline){
+      if(job.phase==='WAIT_RESULT'){release(true);paint('Wacht passief op veilinguitslag.');}
+      else finish('Veilingformulier niet tijdig bevestigd; niets geplaatst.');
+      return;
+    }
+    if(stage==='SUBMIT'){
+      const d=scopedDialog();
+      if(d&&onAnyObay()){
+        if(busyMessage(d.t)){
+          const ok=[...d.d.querySelectorAll('button,input[type="button"],input[type="submit"]')].filter(e=>visible(e)&&/^(ok|okay|oke|sluiten|close|fechar)$/.test(buttonText(e)));
+          if(ok.length===1)try{ok[0].click();}catch(_){}
+          waitingExisting(null);return;
+        }
+        if(!confirmClicked&&ownConfirmation(d.t)){
+          const yes=[...d.d.querySelectorAll('button,input[type="submit"],input[type="button"]')].filter(e=>visible(e)&&/^(ja|yes|sim|bevestig|confirm|confirmar|ok)$/.test(buttonText(e)));
+          if(yes.length===1){confirmClicked=true;try{scopedClick(yes[0]);}catch(_){}return;}
+        }else if(!ownConfirmation(d.t)){
+          release(false);paint('Melding na veilingklik; wacht op uitslag. Controleer het venster zo nodig.');return;
+        }
+      }
+      if(now-stageAt>=4000&&!d){release(true);paint('Wacht passief op veilinguitslag.');}
+      return;
+    }
+    if(!onAdd())return; // exact route + exact DOM are both required
+    const c=job.config,f=controls(c);
+    if(!f)return;
+    const bounds=sliderBounds(f.r);
+    if(c.price<bounds.min||c.price>bounds.max){finish('Minimumprijs buiten toegestane grenzen '+money(bounds.min)+' – '+money(bounds.max)+'.');return;}
+    if(stage==='OPEN'){
+      fillTime(f,c);stage='TIME';stageAt=now;paint('Veilingduur ingesteld; wacht op formulier.');return;
+    }
+    if(stage==='TIME'&&now-stageAt>=600){
+      fillFields(f,c);stage='VERIFY';stageAt=now;return;
+    }
+    if(stage==='VERIFY'&&now-stageAt>=600){
+      const verified=verify(c);
+      if(!verified){
+        if(++formRetries>4){finish('Aantal, prijs, anonimiteit of duur niet bevestigd; niets geplaatst.');return;}
+        fillTime(f,c);stage='TIME';stageAt=now;return;
+      }
+      stage='BASELINE';stageAt=now;beginBaseline();paint('Formulier goed; verse meldingen vóór plaatsing ophalen.');return;
+    }
+    if(stage==='BASELINE'){
+      if(baseError||now-stageAt>8000){finish('Verse meldingen niet beschikbaar; niets geplaatst.');return;}
+      if(!baselinePending&&baseResult!==null)submit(now);
+    }
+  }
+  function canWake(){
+    if(!job||job.phase!=='READY'||stage||Date.now()<nextAt||blocked()||otherPageOwner())return false;
+    const nav=unsafeWindow.mrbNavigationGate?.state?.();
+    return !nav||Number(nav.activeUntil||0)<=Date.now();
+  }
+  function wake(){
+    if(!canWake())return false;
+    const snap=infoSnapshot();
+    if(!snap){nextAt=Date.now()+5000;paint('Wacht op actuele kogelvoorraad op Mijn Account.');return false;}
+    if(!samePlayer(snap)){finish('Ander account gedetecteerd; gestopt.',false);return false;}
+    job.player=snap.player;stock=snap.bullets;
+    const c=job.config;
+    if(c.mode==='count'&&job.done>=c.count){finish('Gewenst aantal pakketten verkocht.',false);return false;}
+    if(snap.bullets-c.pack<c.reserve){finish('Minimumvoorraad bereikt; geen volgend pakket.',false);return false;}
+    if(!persist()){finish('Opdracht kon niet veilig worden opgeslagen.',false);return false;}
+    returnPending=false;returnAttempts=0;stage='OPEN';stageAt=Date.now();deadline=stageAt+MAX_PLACEMENT_MS;formRetries=0;
+    paint('Plaatsing: '+c.pack.toLocaleString('nl-NL')+' kogels voor '+money(c.price));
+    if(unsafeWindow.mrbNavigate?.(ADD,{source:'obay-sell'})!==true){release(false);nextAt=Date.now()+5000;paint('Navigatie uitgesteld door centrale planner.');return false;}
+    return true;
+  }
+  function pulse(){
+    if(!job)return;
+    const now=Date.now();
+    if(stage){placementPulse(now);return;}
+    if(blocked())return;
+    if(job.phase==='READY'){
+      const reason=ownerReason();
+      if(reason){
+        paint('Wacht op vrije planner: '+reason);
+        return;
+      }
+      // A pre-submit interruption (or a reload on our open Obay form) can leave
+      // READY outside Mijn Account. Recover via the same navigation gate once
+      // the page is free, so the next attempt checks the current stock again.
+      if(onInfo()){returnPending=false;returnAttempts=0;return;}
+      if((returnPending||onAdd())&&now>=nextAt&&onAnyObay()){
+        const nav=unsafeWindow.mrbNavigationGate?.state?.();
+        if(Number(nav?.activeUntil||0)>now)return;
+        if(++returnAttempts>3){finish('Terugkeer naar Mijn Account niet gelukt; controleer de pagina.',false);return;}
+        nextAt=now+5000;
+        try{unsafeWindow.mrbNavigate?.(INFO,{source:'obay-sell-recover',yield:true});}catch(_){}
+        paint('Terug naar Mijn Account voor een nieuwe voorraadcontrole.');
+      }
+      return;
+    }
+    waitPulse(now);
+  }
+  unsafeWindow.mrbObaySeller=Object.freeze({
+    version:'1.2-placement-lease',canWake,wake,pulse,active,stop:()=>finish('Extern gestopt'),
+    state:()=>({running:!!job,active:active(),phase:stage||job?.phase||'OFF',config:job?{...job.config}:null,done:job?.done||last.done||0,stock,status,interruptReason,guard:guardReason(),owner:ownerReason(),returnPending})
+  });
+  paint();
+})();
+
+// =====================================================================
 // TEST6 UNIFIED RUNNABLE DISPATCHER + DEADLINE PREEMPTION
 // - Mijn Account blijft de bron van waarheid voor Nu/Now.
 // - De laatst door de server bevestigde Crimes/Cars-deadlines lopen lokaal af.
@@ -11849,6 +12431,7 @@ paint();
     return true;
   }
   function atomicFlowBlocksPreempt(){
+    try { if(unsafeWindow.mrbObaySeller?.active?.()) return 'obay-sell-atomic'; } catch(_) {}
     try { if (unsafeWindow.mrbSlotsOwnsPage?.()) return 'slots-active'; } catch(_) {}
     // Race: alleen echte atomaire transactiefasen blokkeren. WAITING_DRIVER/DRIVER_READY
     // zijn in TEST6 expliciet yield-fasen en geven de pagina vrij.
@@ -11968,7 +12551,7 @@ paint();
     return ok;
   }
   function preemptDueCrimesCars(){
-    if(guardBlocked()) return false;
+    if(guardBlocked() || unsafeWindow.mrbObaySeller?.active?.()) return false;
     const x=ccDeadlineState();
     if(!x?.due) return false;
     if(x.st.busy || x.st.confirmPendingKind || x.st.forcedRetryKind) return false;
@@ -11995,7 +12578,7 @@ paint();
     return requestInfoPreempt(reason);
   }
   function dispatchInfo(){
-    if(!onInfo() || guardBlocked()) return;
+    if(!onInfo() || guardBlocked() || unsafeWindow.mrbObaySeller?.active?.()) return;
     preemptPending=false;
 
     const timers=readDispatcherTimers();
@@ -12125,6 +12708,12 @@ paint();
 
     const tryObayLane=()=>{
       try {
+        const seller=unsafeWindow.mrbObaySeller;
+        if(seller?.canWake?.() && mayWake('obay-sell') && seller.wake()===true){
+          groupLaneNext='group'; return true;
+        }
+      } catch(_) {}
+      try {
         const ctl=unsafeWindow.mrbObayBullets;
         if(!ctl?.canWake?.()) return false;
         if(!mayWake('obay')) return false;
@@ -12192,7 +12781,14 @@ paint();
       try { console.warn('[MRB TEST27M] Jail-release wake fout', e); } catch(_) {}
     }
 
-    if(!ccJailReleasePending && !preemptDueCrimesCars()) dispatchInfo();
+    let sellerActive=false;
+    try {
+      unsafeWindow.mrbObaySeller?.pulse?.();
+      sellerActive=unsafeWindow.mrbObaySeller?.active?.()===true;
+    } catch(e) {
+      try { unsafeWindow.mrbObaySeller?.stop?.(); console.warn('[MRB Obay Sell] veilige stop',e); } catch(_) {}
+    }
+    if(!ccJailReleasePending && !sellerActive && !preemptDueCrimesCars()) dispatchInfo();
     dispatcherTimer=mrbSetTimeout(dispatcherLoop,dispatcherDelay());
   }
   dispatcherTimer=mrbSetTimeout(dispatcherLoop,250);
@@ -16508,6 +17104,7 @@ paint();
     clearLoop();
     loopTimer=mrbSetTimeout(()=>{
       if(!enabled()) return;
+      if(unsafeWindow.mrbObaySeller?.active?.()===true){next(fn,1000);return;}
       if(unsafeWindow.mrbSessionSafeMode?.active?.()){
         status('Uitgelogd · Heist gepauzeerd');
         next(fn,5000);return;
