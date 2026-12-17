@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST31G RACE DRIVER CAR
-// @version      6.0.0-test31G-race-driver-car
+// @name         MRB Gold NL TEST31H SLOTS BET
+// @version      6.0.0-test31H-slots-bet
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -13477,6 +13477,10 @@ paint();
 ;(function Slots(){
   const K_ON = 'slots_auto_on';
   const K_LAST_CLICK = 'slots_last_click_ts_v3';
+  // This is a separate setting; K_AMOUNT below remains the jackpot baseline.
+  const K_BET = 'slots_bet_amount_v1';
+  const storedBet = String(GM_Get(K_BET, '') ?? '');
+  let stake = parseStake(storedBet);
   let on = GM_Get(K_ON, false);
   let timer = null;
   const K_JACKPOT = 'slots_jackpot_stopped_v1';
@@ -13494,12 +13498,48 @@ paint();
         ${on?'<span class="ok">✅ Actief</span>':'<span class="bad">⛔</span>'}
       </div>
     </div>
+    <div class="gm-row" style="margin-top:6px;gap:6px;align-items:center;">
+      <label for="slBet">Inzet per draai ($)</label>
+      <input id="slBet" type="text" inputmode="numeric" autocomplete="off" maxlength="24" placeholder="Handmatig" style="flex:1;min-width:0;width:105px;">
+    </div>
+    <div id="slBetInfo" style="margin-top:3px;font-size:11px;opacity:.9;"></div>
     <div class="gm-row" style="margin-top:6px;">
       <div id="slHint" style="font-size:12px;opacity:.9;"></div>
     </div>
   `,'07-slots');
 
+  const betInput = q('#slBet',block);
+  betInput.value = stake===null ? storedBet : stake;
+
+  function parseStake(raw){
+    const value=String(raw??'').trim();
+    if(value==='')return '';
+    // Whole in-game dollars only; accept Dutch/English thousands grouping.
+    if(!/^\d+$/.test(value)&&!/^\d{1,3}([., ])\d{3}(?:\1\d{3})*$/.test(value))return null;
+    const amount=Number(value.replace(/[., ]/g,''));
+    return Number.isSafeInteger(amount)&&amount>0?String(amount):null;
+  }
+
+  function showBetSetting(){
+    const info=q('#slBetInfo',block);
+    betInput.disabled=on;
+    if(info)info.textContent=stake===null?'Ongeldige inzet: voer een positief heel bedrag in.':
+      stake===''?'Leeg = handmatig invullen op de spelpagina.':
+      'Opgeslagen: $ '+Number(stake).toLocaleString('nl-NL')+(on?' · stop om te wijzigen':'');
+  }
+
+  function saveBetSetting(){
+    const next=parseStake(betInput.value);
+    stake=next;
+    if(next!==null)GM_Set(K_BET,next);
+    showBetSetting();
+    return next!==null;
+  }
+  betInput.addEventListener('input',()=>{if(!on)saveBetSetting();});
+  betInput.addEventListener('change',()=>{if(!on&&saveBetSetting())betInput.value=stake;});
+
   function ui(msg=''){
+    showBetSetting();
     q('#slToggle',block).textContent = on ? 'Stop' : 'Start';
     q('#slStatus',block).innerHTML  = on
       ? '<span class="ok">✅ Actief</span>'
@@ -13533,6 +13573,77 @@ paint();
 
     return candidates.find(el => /^(Pull Handle|Spin|Draai|Draaien|Trek|Trek hendel|Speel)$/i.test(btnText(el)))
         || null;
+  }
+
+  // The stake is never searched for outside the game container or across
+  // unrelated forms. The spin/jackpot checks must already have succeeded.
+  function findStakeField(btn){
+    const root=document.querySelector('#game_container');
+    if(!root||!btn?.isConnected||!root.contains(btn))return null;
+    const form=btn.form||btn.closest('form');
+    if(form&&!root.contains(form))return null;
+    const fieldSelector='input:not([type]),input[type="text"],input[type="number"],input[type="tel"]';
+    const usable=el=>el.isConnected&&root.contains(el)&&!el.disabled&&!el.matches(':disabled')&&!el.readOnly&&el.offsetParent!==null&&
+      el.getAttribute('aria-disabled')!=='true'&&getComputedStyle(el).visibility!=='hidden'&&getComputedStyle(el).display!=='none'&&
+      (form?el.form===form||(!el.form&&form.contains(el)):!el.form);
+    const fold=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+    const named=el=>{
+      const identities=[el.name,el.id,el.getAttribute('aria-label'),el.placeholder,...[...(el.labels||[])].map(label=>label.textContent)];
+      return identities.some(value=>/^(?:slots?\s*)?(?:bet(?:amount|size)?|stake(?:amount)?|wager(?:amount)?|gok(?:bedrag)?|inzet(?:bedrag)?|aposta|valordaaposta|valordaposta|montantedaposta)\d*$/.test(fold(value).replace(/[\s_:\-]+/g,'')));
+    };
+    const nearbyLabel=area=>/(?:^|\s)(?:gok|inzet(?:bedrag)?|bet(?:\s+amount)?|stake|wager|aposta|valor\s+d[ae]\s+aposta|montante\s+da\s+aposta)\s*:/i.test(String(area.innerText||area.textContent||'').replace(/\s+/g,' '));
+    const candidates=area=>[...area.querySelectorAll(fieldSelector)].filter(usable);
+    const clearLever=/^(?:Pull Handle|Trek hendel|Trek)$/i.test(btnText(btn));
+    const choose=(list,area,allowSingle)=>{
+      const namedFields=list.filter(named);
+      if(namedFields.length===1)return namedFields[0];
+      if(namedFields.length>1)return null;
+      return allowSingle&&list.length===1&&(nearbyLabel(area)||(form&&clearLever))?list[0]:null;
+    };
+    if(form)return choose(candidates(form),form,true);
+    // Some old Omerta layouts do not wrap the slot controls in a form.
+    // Walk outward only from the actual lever; anonymous fields require the
+    // visible localized stake label in the same container.
+    for(let area=btn.parentElement;area&&root.contains(area);area=area.parentElement){
+      const list=candidates(area);
+      const picked=choose(list,area,area!==root||nearbyLabel(area));
+      if(picked)return picked;
+      if(list.length>1)return null; // ambiguous: wait, do not guess
+      if(area===root)break;
+    }
+    return null;
+  }
+
+  function applyStake(btn){
+    if(stake==='')return true; // optional preset; old manual behavior stays available
+    if(stake===null){
+      ui('Inzet ongeldig; stop en corrigeer de instelling.');
+      return false;
+    }
+    const field=findStakeField(btn);
+    if(!field){
+      ui('Slots: inzetveld niet eenduidig gevonden; geen draai uitgevoerd.');
+      return false;
+    }
+    try{
+      if(parseStake(field.value)!==stake){
+        field.value=stake;
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+        if(field.isConnected)field.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+      // A server-side limit, HTML validation failure or rerender must never
+      // cause a spin with a different value or an unrelated submit button.
+      if(!field.isConnected||!btn.isConnected||findSlotButton()!==btn||
+         findStakeField(btn)!==field||parseStake(field.value)!==stake||
+         (field.validity&&field.validity.valid===false)){
+        ui('Slots: gekozen inzet niet bevestigd of buiten de toegestane limiet; geen draai.');
+        return false;
+      }
+    }catch(_){
+      ui('Slots: inzet kon niet worden ingesteld; geen draai.');
+      return false;
+    }
+    return true;
   }
 
   function jackpotVisible(){
@@ -13596,9 +13707,19 @@ paint();
         schedule(wait + 50);
         return;
       }
-      ui('Slots actief: knop gevonden, klik gepland.');
-      GM_Set(K_LAST_CLICK, Date.now());
+      if(!applyStake(btn)){schedule(3000);return;}
       if (jackpotVisible()){ stop(true); return; }
+      // Some layouts rerender when the stake changes; reconfirm the jackpot
+      // too before the spin, not only before writing the preset.
+      if(stake!==''){
+        const currentJackpot=readJackpot();
+        if(currentJackpot===null){ui('Jackpotwaarde niet leesbaar; wacht op geldige waarde.');schedule(3000);return;}
+        if(previous>0&&currentJackpot<previous){stop(false,true);return;}
+        previous=currentJackpot;
+        GM_Set(K_AMOUNT,previous);
+      }
+      ui(stake ? 'Slots actief: inzet $ '+Number(stake).toLocaleString('nl-NL')+' per draai.' : 'Slots actief: handmatige inzet.');
+      GM_Set(K_LAST_CLICK, Date.now());
       safeClick(btn);
       schedule(actionDelay());
     } else {
@@ -13608,6 +13729,11 @@ paint();
   }
 
   function start(){
+    if(!saveBetSetting()){
+      ui('Stel eerst een geldige inzet in, of laat het veld leeg voor handmatig.');
+      return;
+    }
+    betInput.value=stake;
     jackpot = false;
     dropped = false;
     previous = 0;
