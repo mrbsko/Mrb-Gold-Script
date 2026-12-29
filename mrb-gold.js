@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST31K OBAY SELL PLACEMENT LEASE
-// @version      6.0.0-test31K-obay-sell-placement-lease
+// @name         MRB Gold NL TEST31N HEIST DRIVER CITY SAFE
+// @version      6.0.0-test31N-heist-driver-city-safe
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -11755,6 +11755,7 @@ paint();
   const K_CFG='mrb_obay_sell_config_v1', K_JOB='mrb_obay_sell_job_v1', K_LAST='mrb_obay_sell_last_v1';
   const ADD='/?module=Obay&action=add&type=10', INFO='/information.php';
   const PACKS=[1000,2000,3000], MAX_PLACEMENT_MS=25000, MAX_FAILS=3, WAIT_MARGIN=10*60000;
+  const EARLY_CHECK_MS=10000, OUTCOME_CHECK_MS=5000;
   const DEFAULT={pack:3000,price:'',minutes:30,count:1,reserve:0,mode:'count',anon:true,retry:true};
   const norm=v=>String(v??'').replace(/\s+/g,' ').trim();
   const fold=v=>norm(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -11782,11 +11783,13 @@ paint();
   let cfg={...DEFAULT,...readJSON(K_CFG,{})};
   let job=readJSON(K_JOB,null);
   if(job&&(!configValid(job.config)||!['READY','WAIT_RESULT','WAIT_EXISTING'].includes(job.phase)||!Number.isInteger(job.done)||job.done<0||typeof job.id!=='string')){job=null;GM_Set(K_JOB,'');}
+  if(job&&job.phase==='WAIT_RESULT'&&typeof job.earlyDone!=='boolean')job.earlyDone=job.earlyFetched===true;
   // Only an already committed click can be resumed in WAIT_RESULT;
   // transient form phases never survive a refresh.
   let last=readJSON(K_LAST,{done:0,pack:0,status:'Uit'});
   let stage='',deadline=0,stageAt=0,nextAt=0,lastPollAt=0,stock=null,baseResult=null,baseError=false,baselinePending=false,verdictPending=false,verdictExtra=null;
   let formRetries=0,confirmClicked=false,fetchEpoch=0,interruptReason='',returnPending=false,returnAttempts=0;
+  let formIssue='',messageIssue='',lastVerification=null,submitLabel='',baselineSource='';
   let status=job?(job.phase==='READY'?'Wacht op centrale beurt':'Wacht op veilinguitslag'):last.status||'Uit';
 
   const block=addBlock(`
@@ -11952,7 +11955,15 @@ paint();
     return {r,price,pack,anon,hours,minutes,form};
   }
   function obs(o,k){try{return typeof o?.[k]==='function'?o[k]():o?.[k];}catch(_){return undefined;}}
-  function setObs(o,k,v){try{if(typeof o?.[k]==='function'){const old=o[k]();o[k](typeof old==='number'?Number(v):String(v));}}catch(_){}}
+  function setObs(o,k,v){
+    try{
+      if(typeof o?.[k]!=='function')return false;
+      const old=o[k]();
+      const next=typeof old==='number'?Number(v):typeof old==='boolean'?!!Number(v):String(v);
+      if(old!==next)o[k](next);
+      return true;
+    }catch(_){return false;}
+  }
   function model(){
     try{const m=unsafeWindow.omerta?.modules?.Obay?.add,form=obs(m,'form'),bids=obs(m,'bids');return {form,bids,meta:obs(form,'metadata')};}
     catch(_){return {};}
@@ -12004,31 +12015,62 @@ paint();
     const live=controls(c);if(!live)return false;
     const range=live.r.querySelector('#obay_start_bid_range');
     if(range&&visible(range))setValue(range,c.price);
-    setValue(live.price,c.price);
+    // Match the supplied helper: some game/Beyond bindings commit the amount
+    // on keyup rather than only on input/change.
+    if(!setValue(live.price,c.price))return false;
+    for(const event of ['keyup','change']){
+      if(!live.price.isConnected)break;
+      try{live.price.dispatchEvent(new Event(event,{bubbles:true}));}catch(_){}
+    }
     return true;
   }
   function verify(c){
-    const f=controls(c);
-    if(!f||!f.pack.checked||!f.anon.checked||String(f.hours.value).trim()===''||Number(f.hours.value)!==0||String(f.minutes.value).trim()===''||Number(f.minutes.value)!==c.minutes||parseAmount(f.price.value)!==c.price||f.price.validity?.valid===false)return null;
-    const m=model();
-    const expectations=[[m.meta,'bullets',c.pack],[m.form,'anon',c.anon?1:0],[m.form,'hours',0],[m.form,'minutes',c.minutes]];
-    for(const [obj,key,want] of expectations){
-      let value=obs(obj,key);
+    const f=controls(c),bad=[];
+    if(!f){formIssue='Obay-velden zijn nog niet zichtbaar';lastVerification={error:formIssue};return null;}
+    const v={pack:f.pack.checked?Number(f.pack.value):null,anon:f.anon.checked?c.anon:null,hours:f.hours.value,minutes:f.minutes.value,price:parseAmount(f.price.value)};
+    if(!f.pack.checked)bad.push('pakket niet geselecteerd');
+    if(!f.anon.checked)bad.push('anonimiteit niet geselecteerd');
+    if(String(f.hours.value).trim()===''||Number(f.hours.value)!==0)bad.push('uren '+f.hours.value);
+    if(String(f.minutes.value).trim()===''||Number(f.minutes.value)!==c.minutes)bad.push('minuten '+f.minutes.value);
+    if(v.price!==c.price||f.price.validity?.valid===false)bad.push('prijsveld '+f.price.value);
+    const modelState=model(),read=(obj,key)=>obs(obj,key);
+    const fields=[
+      ['kogels',modelState.meta,'bullets',c.pack],
+      ['anonimiteit',modelState.form,'anon',c.anon?1:0],
+      ['uren',modelState.form,'hours',0],
+      ['minuten',modelState.form,'minutes',c.minutes]
+    ];
+    const modelValues={};
+    for(const [label,obj,key,want] of fields){
+      let value=read(obj,key);
+      modelValues[key]=value??null;
       if(value===undefined||value===null||value==='')continue;
       if(key==='anon'&&typeof value==='boolean')value=value?1:0;
-      if(String(value).trim()===''||Number(value)!==Number(want))return null;
+      if(String(value).trim()===''||Number(value)!==Number(want))bad.push('spelmodel '+label+': '+String(value));
     }
-    for(const obj of [m.form,m.bids]){
-      const raw=obs(obj,'minbid');if(raw===undefined||raw===null||raw==='')continue;
-      const n=parseAmount(raw);if(n!==null&&n>0&&n!==c.price)return null;
-    }
-    return f;
+    // The supplied working Obay helper identifies bids.minbid as the live
+    // input binding and form.minbid as fallback, not two independent checks.
+    const bidRaw=read(modelState.bids,'minbid'),formRaw=read(modelState.form,'minbid');
+    const bidPrice=parseAmount(bidRaw),formPrice=parseAmount(formRaw);
+    const actualPrice=bidPrice!==null&&bidPrice>0?bidPrice:formPrice!==null&&formPrice>0?formPrice:null;
+    if(actualPrice!==null&&actualPrice!==c.price)bad.push('minimum bod in spelmodel '+money(actualPrice));
+    lastVerification={dom:v,model:{...modelValues,bidsMinbid:bidPrice,formMinbid:formPrice,authoritativeMinbid:actualPrice},issues:bad.slice()};
+    formIssue=bad.join(' · ');
+    return bad.length?null:f;
   }
-  function buttonText(e){return fold(e?.value||e?.textContent||'');}
+  function buttonText(e){return fold(e?.textContent||e?.value||'');}
   function submitButton(f){
-    const scope=f.form||f.r;
-    const found=[...scope.querySelectorAll('button,input[type="submit"],input[type="button"]')].filter(e=>
-      visible(e)&&/^(doorgaan|verder|continue|next|continuar|seguinte|avancar)$/.test(buttonText(e)));
+    const label=/^(doorgaan|verder|continue|next|continuar|seguinte|avancar)$/;
+    const matches=e=>visible(e)&&(label.test(fold(e.textContent))||label.test(fold(e.value)));
+    const selector='button,input[type="submit"],input[type="button"]';
+    const pool=[...(f.r.querySelectorAll?.(selector)||[]),...(f.form?.querySelectorAll?.(selector)||[])];
+    const candidates=[...new Set(pool)].filter(matches);
+    // Prefer the form that owns the exact Obay controls, but also accept a unique
+    // matching button in the current Obay root if the layout placed it outside.
+    const inside=f.form?candidates.filter(e=>e.form===f.form||f.form.contains?.(e)):[];
+    const found=inside.length?inside:candidates;
+    submitLabel=found.length===1?buttonText(found[0]):'';
+    if(found.length!==1)formIssue=found.length?'Meerdere Doorgaan-knoppen':'Doorgaan-knop niet gevonden';
     return found.length===1?found[0]:null;
   }
 
@@ -12041,13 +12083,29 @@ paint();
   function msgID(m){const s=String(m?.id??'');return /^\d+$/.test(s)&&Number.isSafeInteger(Number(s))?Number(s):null;}
   function liveMessages(){try{return messageList(unsafeWindow.omerta?.services?.account?.data?.messages)||[];}catch(_){return [];}}
   async function fetchMessages(){
-    const res=await fetch('/?module=Services.Account',{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
-    if(!res.ok){
-      if(res.status===403)try{unsafeWindow.mrbServerBackoff?.trip?.('Obay verkoop: HTTP 403 bij meldingen',120000);}catch(_){}
-      throw Error('HTTP '+res.status);
+    const url=location.origin+'/?module=Services.Account';
+    const jq=unsafeWindow.jQuery||unsafeWindow.$;
+    let data,source;
+    const httpError=(status,detail='')=>{
+      if(Number(status)===403)try{unsafeWindow.mrbServerBackoff?.trip?.('Obay verkoop: HTTP 403 bij meldingen',120000);}catch(_){}
+      return Error('HTTP '+(status||'?')+(detail?' / '+detail:''));
+    };
+    if(jq&&typeof jq.ajax==='function'){
+      source='spel-AJAX';
+      data=await new Promise((resolve,reject)=>{
+        jq.ajax({url,method:'GET',dataType:'json',cache:false,timeout:5000,
+          success:resolve,error:(xhr,status,err)=>reject(httpError(xhr?.status,String(err||status||'AJAX')))});
+      });
+    }else{
+      source='fetch';
+      const pageFetch=typeof unsafeWindow.fetch==='function'?unsafeWindow.fetch.bind(unsafeWindow):fetch;
+      const res=await pageFetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest'}});
+      if(!res.ok)throw httpError(res.status);
+      data=await res.json();
     }
-    const data=await res.json(),list=messageList(data?.data?.messages||data?.messages);
-    if(!list)throw Error('Geen geldige meldingen');
+    const list=messageList(data?.data?.messages||data?.messages);
+    if(!list)throw Error(source+': accountgegevens zonder meldingen');
+    baselineSource=source;
     return list;
   }
   function msgText(m){return norm((m?.sbj||m?.subject||'')+' '+(m?.msg||m?.message||'')).replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();}
@@ -12073,20 +12131,23 @@ paint();
     return '';
   }
   function beginBaseline(){
-    baselinePending=true;baseResult=null;baseError=false;
+    baselinePending=true;baseResult=null;baseError=false;messageIssue='';baselineSource='';
     const token=++fetchEpoch,jobID=job.id;
     fetchMessages().then(list=>{
       if(!job||job.id!==jobID||token!==fetchEpoch||stage!=='BASELINE')return;
       const combined=[...list,...liveMessages()];
       const ids=combined.map(msgID).filter(x=>x!==null);
-      if(combined.length&&!ids.length){baseError=true;}else baseResult=ids.length?Math.max(...ids):0;
+      if(combined.length&&!ids.length){baseError=true;messageIssue='Meldingen zonder herkenbare ID';}else baseResult=ids.length?Math.max(...ids):0;
       baselinePending=false;
-    }).catch(()=>{if(job&&job.id===jobID&&token===fetchEpoch){baseError=true;baselinePending=false;}});
+    }).catch(e=>{if(job&&job.id===jobID&&token===fetchEpoch){
+      baseError=true;baselinePending=false;messageIssue=String(e?.message||e);
+      try{console.warn('[MRB Obay Sell] Accountmeldingen niet leesbaar:',messageIssue);}catch(_){}
+    }});
   }
   function newVerdict(extra,now){
     const all=[...liveMessages(),...(extra||[])];
     all.sort((a,b)=>(msgID(a)||0)-(msgID(b)||0));
-    const allow=job.phase==='WAIT_EXISTING'||now>=job.expectedEnd-5000;
+    const allow=job.phase==='WAIT_EXISTING'||now>=job.expectedEnd;
     const early=new Set(job.earlyIds||[]);
     let dirty=false;
     for(const m of all){
@@ -12107,11 +12168,11 @@ paint();
     if(++job.busyRetries>2){finish('Er staat al een pakket op Obay; gestopt na herhaalde blokkade.');return;}
     job.phase='WAIT_EXISTING';job.earlyIds=[];if(Number.isSafeInteger(id))job.base=Math.max(job.base,id);
     job.expectedEnd=Date.now();job.waitUntil=Date.now()+job.config.minutes*60000+WAIT_MARGIN;
-    job.earlyFetched=false;job.midFetched=false;job.finalFetched=false;job.finalUntil=0;persist();
+    job.earlyFetched=false;job.earlyDone=false;job.midFetched=false;job.finalFetched=false;job.finalUntil=0;persist();
     release(true);paint('Er staat al een pakket online; wacht passief, telt niet mee.');
   }
   function requeue(msg){
-    job.phase='READY';job.earlyIds=[];job.base=0;job.submittedAt=0;job.earlyFetched=false;job.midFetched=false;job.finalFetched=false;job.finalUntil=0;
+    job.phase='READY';job.earlyIds=[];job.base=0;job.submittedAt=0;job.earlyFetched=false;job.earlyDone=false;job.midFetched=false;job.finalFetched=false;job.finalUntil=0;
     nextAt=Date.now()+1500;verdictExtra=null;verdictPending=false;
     if(!persist()){finish('Voortgang niet veilig opgeslagen; gestopt.');return;}
     paint(msg);
@@ -12135,8 +12196,22 @@ paint();
       if(job&&job.id===id&&job.submittedAt===submitted&&job.phase===phase)verdictExtra=list;
     }).catch(()=>{}).finally(()=>{if(job&&job.id===id&&job.submittedAt===submitted&&job.phase===phase)verdictPending=false;});
   }
+  // Deadline-based passive wait; use the existing dispatcher only.
+  // No DOM reads, alert scans, extra requests or UI updates are needed while
+  // a known auction is running between the early check and its expiry.
+  function waitDue(now){
+    if(!job||!['WAIT_RESULT','WAIT_EXISTING'].includes(job.phase))return false;
+    if(now-lastPollAt<OUTCOME_CHECK_MS)return false;
+    if(job.phase==='WAIT_EXISTING'||now>=job.expectedEnd)return true;
+    if(job.earlyDone)return false;
+    if(!job.earlyFetched)return now>=job.submittedAt+EARLY_CHECK_MS;
+    // Once the early read request settles, consume it on the next due pulse.
+    // On reload a persisted earlyFetched without an in-flight request is safe
+    // to finish from the live browser data once.
+    return !verdictPending;
+  }
   function waitPulse(now){
-    if(!job||!['WAIT_RESULT','WAIT_EXISTING'].includes(job.phase)||now-lastPollAt<3000)return;
+    if(!waitDue(now))return;
     lastPollAt=now;
     const snap=infoSnapshot();
     // Never use another account's mail. Wait until the dispatcher naturally
@@ -12146,16 +12221,28 @@ paint();
     stock=snap.bullets;
     const verdict=newVerdict(verdictExtra,now);
     if(verdict){acceptVerdict(verdict);return;}
+
+    if(job.phase==='WAIT_RESULT'&&now<job.expectedEnd){
+      if(!job.earlyFetched){
+        job.earlyFetched=true;persist();fetchVerdict();
+        paint('Korte controle na plaatsing; daarna passief wachten.');
+      }else{
+        // Record earlier acknowledgement IDs before going to sleep; they
+        // must never be treated as a fresh result at the end of the auction.
+        job.earlyDone=true;verdictExtra=null;persist();
+        paint('Veiling loopt; volgende controle na afloop om '+new Date(job.expectedEnd).toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit',second:'2-digit'})+'.');
+      }
+      return;
+    }
+
     if(now>=job.waitUntil){
       if(!job.finalFetched){job.finalFetched=true;job.finalUntil=now+15000;persist();fetchVerdict();return;}
       if(now>=job.finalUntil){finish('Geen bevestigde veilinguitslag; controleer Obay handmatig.',false);return;}
-    }else if(job.phase==='WAIT_RESULT'&&!job.earlyFetched&&now>=job.submittedAt+10000&&now<job.expectedEnd-5000){
-      job.earlyFetched=true;persist();fetchVerdict();
     }else if(!job.midFetched&&now>=job.expectedEnd+5000){
       job.midFetched=true;persist();fetchVerdict();
     }
     const left=Math.max(0,Math.ceil((job.waitUntil-now)/60000));
-    paint((job.phase==='WAIT_EXISTING'?'Wacht op bestaande veiling':'Wacht op verkoopmelding')+' · max. '+left+' min');
+    paint((job.phase==='WAIT_EXISTING'?'Wacht op bestaande veiling':'Veiling afgelopen; wacht op verkoopmelding')+' · max. '+left+' min');
   }
 
   function scopedDialog(){
@@ -12172,27 +12259,41 @@ paint();
       !/(?:error|fout|erro|failed|niet genoeg|not enough|insuficiente)/.test(s)&&!busyMessage(s);
   }
   function scopedClick(btn){
-    // Only approve a native confirmation that explicitly concerns the auction
-    // being submitted. Never patch confirmAction or accept an unrelated dialog.
-    const w=unsafeWindow,original=w.confirm;
-    let wrapped=false;
+    // Isolate confirmations to the synchronously executed, verified auction
+    // click. Unknown prompts keep their original handling.
+    const w=unsafeWindow,original=w.confirm,originalAction=w.confirmAction;
+    const approval=text=>ownConfirmation(text)||/^(?:weet je (?:het )?zeker|ben je zeker|are you sure|tem a certeza|voce tem certeza)[?!. ]*$/i.test(fold(text));
+    let wrapped=false,actionWrapped=false;
     try{
       if(typeof original==='function'){
-        w.confirm=function(msg){return ownConfirmation(msg)?true:original.call(w,msg);};wrapped=true;
+        w.confirm=function(msg){return approval(msg)?true:original.call(w,msg);};wrapped=true;
+      }
+      if(typeof originalAction==='function'){
+        w.confirmAction=function(...args){
+          const prompt=args.find(x=>typeof x==='string');
+          return prompt&&approval(prompt)?true:originalAction.apply(this,args);
+        };actionWrapped=true;
       }
       btn.click();
-    }finally{if(wrapped)try{w.confirm=original;}catch(_){}}
+    }finally{
+      if(wrapped)try{w.confirm=original;}catch(_){}
+      if(actionWrapped)try{w.confirmAction=originalAction;}catch(_){}
+    }
   }
   function submit(now){
     const f=verify(job.config),btn=f&&submitButton(f);
-    if(!f||!btn||blocked()||otherPageOwner()||!onAdd()||baseResult===null){finish('Formulier niet meer volledig bevestigd; niets geplaatst.');return;}
+    const reason=guardReason()||ownerReason();
+    if(!f||!btn||reason||!onAdd()||baseResult===null){
+      finish('Niets geplaatst: '+(reason||formIssue||'pagina of meldingen niet bevestigd'));return;
+    }
     // Commit the wait state BEFORE the single click; reload can never repeat it.
     job.phase='WAIT_RESULT';job.earlyIds=[];job.base=baseResult;job.submittedAt=now;
     job.expectedEnd=now+job.config.minutes*60000;job.waitUntil=job.expectedEnd+WAIT_MARGIN;
-    job.earlyFetched=false;job.midFetched=false;job.finalFetched=false;job.finalUntil=0;
+    job.earlyFetched=false;job.earlyDone=false;job.midFetched=false;job.finalFetched=false;job.finalUntil=0;
     if(!persist()){finish('Wachtstatus niet veilig opgeslagen; niets geplaatst.');return;}
     stage='SUBMIT';stageAt=now;deadline=now+8000;confirmClicked=false;verdictExtra=null;verdictPending=false;
-    paint('Veiling verzonden; controleer reactie van het spel.');
+    paint('Doorgaan aangeklikt; wacht op reactie van het spel.');
+    try{console.info('[MRB Obay Sell] Doorgaan:',{pack:job.config.pack,price:job.config.price,minutes:job.config.minutes,anon:job.config.anon,baseline:baseResult,source:baselineSource});}catch(_){}
     try{scopedClick(btn);}catch(_){release(true);paint('Klikstatus onzeker; wacht passief op uitslag, geen herhaling.');}
   }
   function placementPulse(now){
@@ -12210,7 +12311,7 @@ paint();
     }
     if(now>=deadline){
       if(job.phase==='WAIT_RESULT'){release(true);paint('Wacht passief op veilinguitslag.');}
-      else finish('Veilingformulier niet tijdig bevestigd; niets geplaatst.');
+      else finish('Niets geplaatst: '+(formIssue||messageIssue||'formulier niet tijdig bevestigd'));
       return;
     }
     if(stage==='SUBMIT'){
@@ -12233,7 +12334,7 @@ paint();
     }
     if(!onAdd())return; // exact route + exact DOM are both required
     const c=job.config,f=controls(c);
-    if(!f)return;
+    if(!f){formIssue='Obay-velden zijn nog niet zichtbaar';paint(formIssue);return;}
     const bounds=sliderBounds(f.r);
     if(c.price<bounds.min||c.price>bounds.max){finish('Minimumprijs buiten toegestane grenzen '+money(bounds.min)+' – '+money(bounds.max)+'.');return;}
     if(stage==='OPEN'){
@@ -12245,13 +12346,16 @@ paint();
     if(stage==='VERIFY'&&now-stageAt>=600){
       const verified=verify(c);
       if(!verified){
-        if(++formRetries>4){finish('Aantal, prijs, anonimiteit of duur niet bevestigd; niets geplaatst.');return;}
+        paint('Formuliercontrole: '+(formIssue||'velden kloppen niet'));
+        try{console.warn('[MRB Obay Sell] Formuliercontrole',lastVerification);}catch(_){}
+        if(++formRetries>4){finish('Niets geplaatst: '+(formIssue||'formulier niet bevestigd'));return;}
         fillTime(f,c);stage='TIME';stageAt=now;return;
       }
-      stage='BASELINE';stageAt=now;beginBaseline();paint('Formulier goed; verse meldingen vóór plaatsing ophalen.');return;
+      if(!submitButton(verified)){finish('Niets geplaatst: '+formIssue);return;}
+      stage='BASELINE';stageAt=now;beginBaseline();paint('Formulier én Doorgaan goed; accountmeldingen ophalen.');return;
     }
     if(stage==='BASELINE'){
-      if(baseError||now-stageAt>8000){finish('Verse meldingen niet beschikbaar; niets geplaatst.');return;}
+      if(baseError||now-stageAt>8000){finish('Niets geplaatst: accountmeldingen '+(messageIssue||'niet tijdig beschikbaar'));return;}
       if(!baselinePending&&baseResult!==null)submit(now);
     }
   }
@@ -12270,7 +12374,7 @@ paint();
     if(c.mode==='count'&&job.done>=c.count){finish('Gewenst aantal pakketten verkocht.',false);return false;}
     if(snap.bullets-c.pack<c.reserve){finish('Minimumvoorraad bereikt; geen volgend pakket.',false);return false;}
     if(!persist()){finish('Opdracht kon niet veilig worden opgeslagen.',false);return false;}
-    returnPending=false;returnAttempts=0;stage='OPEN';stageAt=Date.now();deadline=stageAt+MAX_PLACEMENT_MS;formRetries=0;
+    returnPending=false;returnAttempts=0;formIssue='';messageIssue='';lastVerification=null;submitLabel='';baselineSource='';stage='OPEN';stageAt=Date.now();deadline=stageAt+MAX_PLACEMENT_MS;formRetries=0;
     paint('Plaatsing: '+c.pack.toLocaleString('nl-NL')+' kogels voor '+money(c.price));
     if(unsafeWindow.mrbNavigate?.(ADD,{source:'obay-sell'})!==true){release(false);nextAt=Date.now()+5000;paint('Navigatie uitgesteld door centrale planner.');return false;}
     return true;
@@ -12279,6 +12383,8 @@ paint();
     if(!job)return;
     const now=Date.now();
     if(stage){placementPulse(now);return;}
+    // During the passive wait even the expensive gate/DOM checks are skipped.
+    if(job.phase!=='READY'&&!waitDue(now))return;
     if(blocked())return;
     if(job.phase==='READY'){
       const reason=ownerReason();
@@ -12303,8 +12409,9 @@ paint();
     waitPulse(now);
   }
   unsafeWindow.mrbObaySeller=Object.freeze({
-    version:'1.2-placement-lease',canWake,wake,pulse,active,stop:()=>finish('Extern gestopt'),
-    state:()=>({running:!!job,active:active(),phase:stage||job?.phase||'OFF',config:job?{...job.config}:null,done:job?.done||last.done||0,stock,status,interruptReason,guard:guardReason(),owner:ownerReason(),returnPending})
+    version:'1.4-passive-wait',canWake,wake,pulse,active,stop:()=>finish('Extern gestopt'),
+    state:()=>({running:!!job,active:active(),phase:stage||job?.phase||'OFF',config:job?{...job.config}:null,done:job?.done||last.done||0,stock,status,interruptReason,guard:guardReason(),owner:ownerReason(),returnPending,formIssue,messageIssue,verification:lastVerification,submitLabel,baselineSource,baselinePending,baseResult,expectedEnd:job?.expectedEnd||0,earlyDone:job?.earlyDone===true,
+      nextWaitCheckAt:job?.phase==='WAIT_RESULT'?(job.earlyDone?Math.max(job.expectedEnd,lastPollAt+OUTCOME_CHECK_MS):Math.max(job.earlyFetched?0:job.submittedAt+EARLY_CHECK_MS,lastPollAt+OUTCOME_CHECK_MS)):job?.phase==='WAIT_EXISTING'?lastPollAt+OUTCOME_CHECK_MS:0})
   });
   paint();
 })();
@@ -17096,6 +17203,8 @@ paint();
   const HEIST_GROUP_RENAV_MIN_MS=10000;
   let acceptChecks=0;
   let travelTarget='';
+  let driverTravelProofAt=0, driverTravelPromptAt=0, driverTravelConfirmedAt=0;
+  const DRIVER_TRAVEL_TTL=45000;
   let lastPageLoad=0;
   const MAX_ACCEPT_CHECKS=30;
 
@@ -17341,36 +17450,117 @@ paint();
       return /^(?:Lead a Heist|Leid een heist)$/i.test(label)||/module=Heist(?:&|&amp;)action=(?:lead|create|new)?(?:&|$)/i.test(href);
     });
   }
+  // TEST31N: geen globale Travel-link, generieke stadtekst of willekeurige
+  // stadlink als bewijs voor een Heist-uitnodiging. Alleen zichtbare, lokale
+  // Heist-informatie; bij onduidelijkheid geen vlucht en geen auto-inzet.
+  function driverHeistView(){
+    const container=document.querySelector('#game_container')||document.querySelector('#game_container_wrapper, main');
+    const specific=[...document.querySelectorAll('#module_Heist,.moduleHeist,#module_GroupCrimes,.moduleGroupCrimes')].find(el=>visible(el)&&(!container||el===container||container.contains(el)));
+    const root=specific||container;
+    if(!root||!visible(root))return null;
+    const cls=String(root.className||'')+' '+String(root.id||'');
+    const t=norm(root.innerText||'');
+    if(/module_?heist\b/i.test(cls)||(!/module_?groupcrimes\b/i.test(cls)&&onHeist()&&/^(?:HEIST|OVERVAL)\b/i.test(t)))return {root,detail:true};
+    if(/module_?groupcrimes\b/i.test(cls)||/^(?:GROEPSMISDADEN|GROUP CRIMES)\b/i.test(t))return {root,detail:false};
+    return null;
+  }
   function driverInviteCity(){
-    const t=text();
-    // Betrouwbaarste bron: de echte Travel-link van de Heistmelding, zoals
-    // /?module=Travel&action=FetchInfo&CityId=0 voor Detroit.
-    const travelLink=[...document.querySelectorAll('a[href*="module=Travel" i][href*="CityId=" i]')]
-      .find(a=>!/annuleer|cancel/i.test(norm(a.textContent||'')));
-    if(travelLink){
-      try{
-        const url=new URL(travelLink.getAttribute('href')||'',location.href);
-        const id=Number(url.searchParams.get('CityId'));
-        const byId=Object.entries(CITY_ID).find(([,cityId])=>cityId===id)?.[0];
-        if(byId)return byId;
-      }catch(_){}
+    const view=driverHeistView();
+    if(!view)return {city:'',recognized:false,travelRequired:false};
+    const {root,detail}=view;
+    const cityPattern='(Detroit|Chicago|New\\s+York|Las\\s+Vegas|Philadelphia|Baltimore|Corleone|Palermo)\\b';
+    const cityName=v=>CITIES.find(c=>c.toLowerCase()===norm(v).toLowerCase())||'';
+    const heistContext=/\bheist\b/i;
+    const otherGroup=/\b(?:spot\s*(?:overval|raid)|overval een zaak|raid|race|autorace|oc|georganiseerde misdaad|organized crime)\b/i;
+    const wrongCity=/\b(?:niet\s+in\s+(?:de\s+(?:(?:juiste|zelfde|goede|correcte)\s+)?stad|dezelfde\s+stad)|not\s+in\s+the\s+(?:(?:right|same|correct)\s+)?city|in\s+een\s+andere\s+stad|in\s+a\s+different\s+city)\b/i;
+    const acceptTravel=/\b(?:reis|travel)\s+(?:naar|to)\s+[^.!?]{1,90}?(?:om\s+(?:de\s+uitnodiging\s+)?te\s+accepteren|to\s+accept)\b/i;
+    const inviteCityText=new RegExp('(?:uitgenodigd\\s+voor\\s+(?:een\\s+)?heist\\s+in|(?:invited\\s+(?:to|for)\\s+(?:a\\s+)?heist\\s+in)|(?:deze\\s+|de\\s+|this\\s+|the\\s+)?heist\\s+(?:vindt\\s+plaats|plaatsvindt|takes\\s+place|is)\\s+in)\\s+'+cityPattern,'ig');
+    const directTravelText=new RegExp('(?:reis\\s+naar|travel\\s+to)\\s+'+cityPattern,'ig');
+    const labelCityText=new RegExp('(?:^|\\b)(?:stad|city)\\s*:\\s*'+cityPattern,'ig');
+    const contexts=detail?[root]:[...root.querySelectorAll('p,td,tr,li,div,section,table,tbody')].filter(el=>visible(el)&&norm(el.innerText||'').length<=650);
+    const targets=new Set();
+    let recognized=false,travelRequired=false,conflict=false;
+    for(const context of contexts){
+      const t=norm(context.innerText||'');
+      if(!t||(!detail&&(!heistContext.test(t)||otherGroup.test(t))))continue;
+      const isWrong=wrongCity.test(t),isAcceptTravel=acceptTravel.test(t);
+      const explicit=[...t.matchAll(inviteCityText)].map(m=>cityName(m[1])).filter(Boolean);
+      // A travel command on a real Heist page can be valid even when it
+      // does not repeat the word Heist on the same line.
+      const direct=[...t.matchAll(directTravelText)].map(m=>cityName(m[1])).filter(Boolean);
+      if(!isWrong&&!isAcceptTravel&&!explicit.length){
+        if(detail&&direct.length)recognized=true; // ambiguous detail: no trip from this alone
+        continue;
+      }
+      recognized=true;
+      travelRequired=travelRequired||isWrong||isAcceptTravel||direct.length>0;
+      explicit.forEach(c=>targets.add(c));
+      if(isWrong||isAcceptTravel||detail)direct.forEach(c=>targets.add(c));
+      // CityId is checked only inside the same explicit invitation context.
+      // No Number(null), no generic fallback, and no mismatching link label.
+      if(isWrong||isAcceptTravel||direct.length||explicit.length){
+        for(const a of context.querySelectorAll('a[href*="module=Travel" i][href*="CityId=" i]')){
+          if(!visible(a)||/annuleer|cancel/i.test(norm(a.textContent)))continue;
+          try{
+            const url=new URL(a.getAttribute('href')||'',location.href);
+            if(url.origin!==location.origin)continue;
+            const params=url.searchParams;
+            const fragment=new URLSearchParams(url.hash.includes('?')?url.hash.slice(url.hash.indexOf('?')+1):'');
+            const module=params.get('module')||fragment.get('module');
+            const rawId=params.get('CityId')??fragment.get('CityId');
+            if(String(module||'').toLowerCase()!=='travel'||rawId===null||!/^[0-7]$/.test(rawId))continue;
+            const byId=Object.entries(CITY_ID).find(([,id])=>id===Number(rawId))?.[0];
+            const label=cityName(norm(a.textContent).replace(/\s*\(.*\)\s*$/,''));
+            if(!byId||(label&&label!==byId)){conflict=true;continue;}
+            targets.add(byId);
+          }catch(_){}
+        }
+      }
+      // A labelled city inside an explicit invitation is corroboration,
+      // not a page-wide fallback to any city name.
+      if(isWrong||isAcceptTravel||explicit.length){
+        for(const m of t.matchAll(labelCityText)){const c=cityName(m[1]);if(c)targets.add(c);}
+      }
     }
-    const patterns=[
-      /(?:reis|travel)\s+(?:naar|to)\s+(Detroit|Chicago|New York|Las Vegas|Philadelphia|Baltimore|Corleone|Palermo)/i,
-      /(?:overval|heist)\s+plaatsvindt[^.]*?(?:in|te)\s+(Detroit|Chicago|New York|Las Vegas|Philadelphia|Baltimore|Corleone|Palermo)/i,
-      /(?:stad|city)\s*[:\-]?\s*(Detroit|Chicago|New York|Las Vegas|Philadelphia|Baltimore|Corleone|Palermo)/i
-    ];
-    for(const re of patterns){const m=t.match(re);if(m)return CITIES.find(c=>c.toLowerCase()===m[1].toLowerCase())||m[1];}
-    const cityLink=[...document.querySelectorAll('a')].find(a=>CITIES.some(c=>new RegExp(`^${c.replace(' ','\\s+')}$`,'i').test(norm(a.textContent)))&&!/annuleer|cancel/i.test(norm(a.textContent)));
-    return cityLink?CITIES.find(c=>new RegExp(`^${c.replace(' ','\\s+')}$`,'i').test(norm(cityLink.textContent)))||'':'';
+    const city=!conflict&&targets.size===1?[...targets][0]:'';
+    return {city,recognized,travelRequired};
   }
-  function driverMustTravelTo(inviteCity){
-    if(!inviteCity)return false;
-    const cur=currentCity();
-    if(cur!=='Onbekend')return cur!==inviteCity;
-    return /niet\s+in\s+de\s+stad.*(?:reis\s+naar)|not\s+in\s+the\s+(?:right\s+)?city.*(?:travel\s+to)|reis\s+naar|travel\s+to/i.test(text());
+  function clearDriverTravel(){
+    travelTarget='';driverTravelProofAt=0;driverTravelPromptAt=0;driverTravelConfirmedAt=0;
   }
-  function acceptLink(){return [...document.querySelectorAll('a[href*="module=Heist"],button,input[type="submit"],input[type="button"]')].find(a=>/^(Accept|Accepteer)(?:\s+(?:invitation|uitnodiging))?$/i.test(norm(a.textContent||a.value)));}
+  function yieldDriverTravel(message){
+    clearDriverTravel();
+    const until=deferDriverProbe();phase='idle';
+    try{unsafeWindow.mrbGroupTransaction?.release?.('heist','Driver reis niet bevestigd');}catch(_){}
+    status(message+` · nieuwe controle over ongeveer ${Math.max(1,Math.ceil((until-Date.now())/1000))}s`);
+    load('/information.php');clearLoop();
+  }
+  function handleDriverInviteTravel(resume){
+    const evidence=driverInviteCity(),cur=currentCity(),target=evidence.city;
+    if(!evidence.recognized)return false;
+    if(!target||cur==='Onbekend'||(target===cur&&evidence.travelRequired)){
+      yieldDriverTravel('Heist-reis: stad niet eenduidig bevestigd; geen vlucht of auto-inzet');
+      return true;
+    }
+    if(target===cur)return false;
+    const owned=unsafeWindow.mrbGroupTransaction?.acquire?.('heist','DRIVER_TRAVEL_VERIFIED')!==false;
+    if(!owned){status('Heist-reis wacht op groepsflow');next(resume,1000);return true;}
+    clearDriverTravel();
+    travelTarget=target;driverTravelProofAt=Date.now();
+    status(`Heist-uitnodiging bevestigd in ${target} · Driver reist vanaf ${cur}`);
+    load('/?module=Travel');
+    next(travelFlow,rand(900,1600));return true;
+  }
+  function acceptLink(){
+    const view=driverHeistView();if(!view)return null;
+    return [...view.root.querySelectorAll('a[href*="module=Heist" i],button,input[type="submit"],input[type="button"]')].find(a=>{
+      if(!visible(a)||!/^(Accept|Accepteer)(?:\s+(?:invitation|uitnodiging))?$/i.test(norm(a.textContent||a.value)))return false;
+      if(view.detail||/module=Heist(?:[&#]|$)/i.test(a.getAttribute('href')||''))return true;
+      const row=a.closest('tr,p,li')||a.parentElement;
+      const t=norm(row?.innerText||'');
+      return /\bheist\b/i.test(t)&&!/\b(?:spot|raid|race|oc|georganiseerde misdaad|organized crime)\b/i.test(t);
+    });
+  }
   function finalStart(){return [...document.querySelectorAll('input[type="submit"],button')].find(b=>/^(Start Heist|Start overval)$/i.test(norm(b.value||b.textContent)));}
   function transferLink(){return [...document.querySelectorAll('a[href^="javascript:MakeTransfer("],a[onclick*="MakeTransfer"]')].find(a=>/Make Transfer|Verstuur|Transfer/i.test(norm(a.textContent))||/MakeTransfer/i.test((a.getAttribute('href')||'')+(a.getAttribute('onclick')||'')));}
 
@@ -17608,15 +17798,7 @@ paint();
     if(waitForRaceBefore(driverAcceptLoop,'Heist-uitnodiging'))return;
     if(onHeist()){driverFinalize();return;}
     if(!onGroup()){load('/?module=GroupCrimes');next(driverAcceptLoop,rand(1500,3000));return;}
-    const inviteCity=driverInviteCity();
-    const cur=currentCity();
-    if(driverMustTravelTo(inviteCity)){
-      travelTarget=inviteCity;
-      status(`Uitnodiging is in ${inviteCity} · Driver reist vanaf ${cur}`);
-      load('/?module=Travel');
-      next(travelFlow,rand(900,1600));
-      return;
-    }
+    if(handleDriverInviteTravel(driverAcceptLoop))return;
     const acc=acceptLink();
     if(acc){
       // TEST27J: pas een echte uitnodiging maakt Heist atomair. Tot dit moment was
@@ -17657,15 +17839,10 @@ paint();
 
     // De 'je bent niet in de stad'-melding is zelf al een moduleHeist-pagina.
     // Controleer daarom vóór het zoeken naar een auto altijd eerst de Travel-link.
-    const inviteCity=driverInviteCity();
-    if(driverMustTravelTo(inviteCity)){
-      const cur=currentCity();
-      travelTarget=inviteCity;
-      status(`Heist is in ${inviteCity} · Driver reist vanaf ${cur}`);
-      load('/?module=Travel');
-      next(travelFlow,rand(900,1600));
-      return;
+    if(!driverHeistView()?.detail){
+      next(driverFinalize,1500);return;
     }
+    if(handleDriverInviteTravel(driverFinalize))return;
 
     const root=document.querySelector('#module_Heist,.moduleHeist,#game_container')||document;
     const select=root.querySelector('select[name*="car" i],select[name*="auto" i],select');
@@ -17679,9 +17856,49 @@ paint();
     status('Driver-autoformulier wordt opgebouwd');next(driverFinalize,3000);
   }
 
+  function verifiedDriverTravelFlow(){
+    const target=travelTarget;
+    if(!driverTravelProofAt||Date.now()-driverTravelProofAt>DRIVER_TRAVEL_TTL||!CITIES.includes(target)){
+      yieldDriverTravel('Heist-reis: uitnodigingsbewijs verlopen');return;
+    }
+    const cur=currentCity();
+    if(cur===target){
+      clearDriverTravel();status(`Aangekomen in ${target} · Heist opnieuw controleren`);next(driverStart,300);return;
+    }
+    if(cur==='Onbekend'){yieldDriverTravel('Heist-reis: huidige stad onbekend');return;}
+    if(driverTravelConfirmedAt){next(travelFlow,1000);return;}
+    const root=document.querySelector('#module_Travel,.moduleTravel,#game_container');
+    const actualTravel=!!root&&visible(root)&&(/module_?travel\b/i.test(String(root.className||'')+' '+String(root.id||''))||/^(?:REIS|TRAVEL)\b/i.test(norm(root.innerText||'')));
+    if(!actualTravel){
+      if(!onTravel())load('/?module=Travel');
+      next(travelFlow,1000);return;
+    }
+    const modals=[...document.querySelectorAll('.jqi')].filter(visible);
+    const confirm=modals.flatMap(el=>[...el.querySelectorAll('button[name="jqi_state0_buttonTravel"]')]).find(visible);
+    if(modals.length){
+      if(driverTravelPromptAt&&confirm){
+        const modal=confirm.closest('.jqi'),t=norm(modal?.innerText||'');
+        const cities=CITIES.filter(c=>new RegExp('\\b'+c.replace(' ','\\s+')+'\\b','i').test(t));
+        if(cities.length&&!cities.includes(target)){
+          yieldDriverTravel('Heist-reis: bevestiging hoort bij een andere stad');return;
+        }
+        driverTravelConfirmedAt=Date.now();confirm.click();
+      }
+      next(travelFlow,1000);return;
+    }
+    if(driverTravelPromptAt){next(travelFlow,700);return;}
+    const id=CITY_ID[target];
+    const link=root.querySelector(`a[onclick^="onTravelData(${id})"]`);
+    if(visible(link)){
+      driverTravelPromptAt=Date.now();link.click();next(travelFlow,700);return;
+    }
+    next(travelFlow,1000);
+  }
+
   function travelFlow(){
     if(!enabled()||!travelTarget)return;
     if(waitForRaceBefore(travelFlow,'Heist-reis'))return;
+    if(role()==='driver'){verifiedDriverTravelFlow();return;}
     if(role()==='leader'){
       const allowed=citySettings();
       if(allowed[travelTarget]!==true){
@@ -17717,11 +17934,11 @@ paint();
     function setEnabled(on){
       on=on===true;
       if(enabled()===on){render();return;}
-      set(K_ON,on);clearLoop();phase='idle';acceptChecks=0;if(!on){setInvitePending(false);clearDriverProbeBackoff();try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist uit');}catch(_){}}status(on?'Heist gestart':'Gestopt');render();if(on&&sessionAllowsHeist())next(goInfo,300);
+      set(K_ON,on);clearLoop();phase='idle';acceptChecks=0;clearDriverTravel();if(!on){setInvitePending(false);clearDriverProbeBackoff();try{unsafeWindow.mrbGroupTransaction?.release?.('heist','heist uit');}catch(_){}}status(on?'Heist gestart':'Gestopt');render();if(on&&sessionAllowsHeist())next(goInfo,300);
     }
     unsafeWindow.mrbHeistSessionSetEnabled=setEnabled;
     block.querySelector('[data-heist-toggle]').onclick=()=>setEnabled(!enabled());
-    block.querySelectorAll('input[name="mrb-heist-role"]').forEach(x=>x.onchange=()=>{if(x.checked){set(K_ROLE,x.value);clearDriverProbeBackoff();clearLoop();phase='idle';status(`Rol: ${x.value==='leader'?'Leider':'Driver'}`);render();if(enabled())next(goInfo,300);}});
+    block.querySelectorAll('input[name="mrb-heist-role"]').forEach(x=>x.onchange=()=>{if(x.checked){set(K_ROLE,x.value);clearDriverProbeBackoff();clearLoop();phase='idle';clearDriverTravel();status(`Rol: ${x.value==='leader'?'Leider':'Driver'}`);render();if(enabled())next(goInfo,300);}});
     block.querySelectorAll('input[data-heist-city]').forEach(x=>x.onchange=()=>{
       const city=x.dataset.heistCity;
       const s=citySettings();
