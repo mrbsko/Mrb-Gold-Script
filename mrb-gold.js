@@ -1,8 +1,8 @@
 // TEST30Q NL: bevestigde Spot Driver auto-inzet geeft group ownership vrij en keert terug naar Mijn Account.
 // TEST30P NL: click-limit recovery na 60s met eenmalige harde navigatie; Bodyguard untrain uitsluitend via gecontroleerde statrij.
 // ==UserScript==
-// @name         MRB Gold NL TEST31N HEIST DRIVER CITY SAFE
-// @version      6.0.0-test31N-heist-driver-city-safe
+// @name         MRB Gold NL TEST31Q BG SPECIAL SWAP
+// @version      6.0.0-test31Q-bg-special-swap
 // @description  MRB Gold: centrale Unified Scheduler, navigatie-owner, retry-circuitbreaker en strikte actieguards.
 // @author       Mrb
 // @include      http://*.barafranca.nl/*
@@ -4261,6 +4261,10 @@ Naam3"></textarea><br><br>
   const K_NEEDS_WORK='mrb_bg_trainer_needs_work_v1';
   const K_NEXT_CHECK='mrb_bg_trainer_next_check_v1';
   const K_DETRAIN_PENDING='mrb_bg_trainer_detrain_pending_v1';
+  const K_SPECIAL='mrb_bg_trainer_special_targets_v1';
+  const K_BG_SWAP='mrb_bg_trainer_swap_pending_v1';
+  const SPECIAL_NAMES=['Lex','Ray'];
+  const BG_TRAIN_INTERVAL=60000;
 
   const ALL=['Lee','Vic','Ike','Joe','Lex','Ray'];
   const META={
@@ -4294,6 +4298,15 @@ Naam3"></textarea><br><br>
   needsWork=needsWork===null ? true : !!needsWork;
   let nextCheckAt=Math.max(0,Number(GM_Get(K_NEXT_CHECK,0))||0);
   let detrainPending=!!GM_Get(K_DETRAIN_PENDING,false);
+  let swapPending=GM_Get(K_BG_SWAP,null);
+  // Een oude marker zonder de bevestigingsgegevens kan geen untrain autoriseren.
+  if(!swapPending || !['untrain','train'].includes(swapPending.phase) ||
+    !['att','def'].includes(swapPending.from) || !['att','def'].includes(swapPending.to) ||
+    swapPending.from===swapPending.to || !Number.isInteger(swapPending.beforeFrom) ||
+    !Number.isInteger(swapPending.beforeTo) || !Number.isFinite(swapPending.at) || !swapPending.id){
+    swapPending=null; GM_Set(K_BG_SWAP,null);
+  }
+  if(swapPending){needsWork=true;GM_Set(K_NEEDS_WORK,true);}
   if(on && needsWork===false && !nextCheckAt) nextCheckAt=Date.now();
   let lastStatus='Gereed';
   let lastRouteHref=String(location.href);
@@ -4317,6 +4330,11 @@ Naam3"></textarea><br><br>
     catch(e){ return defaultCustom(); }
   }
   let custom=loadCustom();
+  function loadSpecial(){
+    let x={};try{x=JSON.parse(String(GM_Get(K_SPECIAL,'')||'{}'))||{};}catch(_){}
+    return Object.fromEntries(SPECIAL_NAMES.map(n=>[n,{use:x[n]?.use===true,target:Math.max(0,Math.min(10,Math.floor(Number(x[n]?.target)||0)))}]));
+  }
+  let special=loadSpecial();
   const clamp=n=>Math.max(0,Math.min(10,Math.floor(Number(n)||0)));
   const clean=s=>String(s||'').replace(/\s+/g,' ').trim();
   const sleep=ms=>new Promise(r=>mrbSetTimeout(r,ms));
@@ -4341,6 +4359,8 @@ Naam3"></textarea><br><br>
       <input id="mrbBgEquip" type="checkbox" ${autoEquip?'checked':''}> Automatisch wapen/vest kopen
     </label>
     <div id="mrbBgCustom" style="margin-top:7px;"></div>
+    <div style="margin-top:8px;font-size:11px"><b>Special (Lex / Ray)</b></div>
+    <div id="mrbBgSpecial"></div>
     <div class="gm-row" style="gap:7px;margin-top:7px;">
       <button id="mrbBgPriority" class="gm-btn"></button>
       <button id="mrbBgSave" class="gm-btn">Save</button>
@@ -4363,6 +4383,14 @@ Naam3"></textarea><br><br>
     }).join('');
   }
   renderCustom();
+  const specialRoot=block.querySelector('#mrbBgSpecial');
+  specialRoot.innerHTML=SPECIAL_NAMES.map(n=>{
+    const x=special[n];
+    return `<div style="display:flex;gap:5px;align-items:center;margin-top:4px;">
+      <label style="flex:1"><input type="checkbox" data-bg-special-use="${n}" ${x.use?'checked':''}> ${n} Special</label>
+      <span>Doel</span><input data-bg-special-target="${n}" type="number" min="0" max="10" value="${clamp(x.target)}" style="width:40px;">
+    </div>`;
+  }).join('');
 
   function save(){
     // Alleen een echte gebruikerskeuze mag de opgeslagen modus wijzigen.
@@ -4375,6 +4403,11 @@ Naam3"></textarea><br><br>
         def:clamp(block.querySelector(`[data-bg-def="${n}"]`)?.value)
       });
     }
+    for(const n of SPECIAL_NAMES)special[n]={
+      use:!!block.querySelector(`[data-bg-special-use="${n}"]`)?.checked,
+      target:clamp(block.querySelector(`[data-bg-special-target="${n}"]`)?.value)
+    };
+    GM_Set(K_SPECIAL,JSON.stringify(special));
     GM_Set(K_MODE,mode); GM_Set(K_EQUIP,autoEquip); GM_Set(K_CUSTOM,JSON.stringify(custom)); GM_Set(K_PRIORITY,priorityMode);
     setWorkState(true,Date.now()); lastStatus='Instellingen opgeslagen'; paint();
   }
@@ -4398,7 +4431,7 @@ Naam3"></textarea><br><br>
   }
   function readBar(id){
     const p=document.querySelector('#pgb-bar-'+id+' p');
-    const m=clean(p?.textContent).match(/(\d+)\s*\/\s*(\d+)/); return m?Number(m[1]):0;
+    const m=clean(p?.textContent).match(/(\d+)\s*\/\s*(\d+)/); return m?Number(m[1]):null;
   }
   function readOwned(){
     const result={};
@@ -4416,15 +4449,46 @@ Naam3"></textarea><br><br>
       });
       const ap=readBar('attack_'+name),dp=readBar('defense_'+name);
       const totalLevel=Math.max(0,Number(m[3])||0);
+      const statsKnown=ap!==null&&dp!==null;
       result[name]={
         id,
         level:totalLevel,
-        att:level(name,'att',ap),
-        def:level(name,'def',dp),
+        att:statsKnown?level(name,'att',ap):null,
+        def:statsKnown?level(name,'def',dp):null,
+        statsKnown,
         weapon,
-        vest
+        vest,
+        special:SPECIAL_NAMES.includes(name)&&special[name]?.use?specialInfo(id,name):null
       };
     }); return result;
+  }
+  function specialInfo(id,name){
+    // Omerta toont Special als eigen progress-bar; deze hoeft niet binnen een <tr> te staan.
+    const bar=document.querySelector(`#pgb-bar-special_${name} p, #pgb-bar-special_${name}, [id="pgb-bar-special_${name.toLowerCase()}"] p`);
+    const raw=clean(bar?.textContent||'');
+    const match=raw.match(/^(\d{1,2})(?:\s*\/\s*\d{1,2})?$/);
+    if(match && Number(match[1])<=10) return {available:true,value:Number(match[1])};
+    // Fallback: alleen de eigen Special-rij in de bodyguardsectie gebruiken.
+    const form=specialForm(id,name);
+    const row=form?.closest('tr');
+    const m=clean(row?.textContent||'').match(/(?:speciaal|special)\s*:?\s*(\d{1,2})(?!\d)(?:\s*\/\s*\d{1,2})?/i);
+    return {available:!!bar||!!form,value:m&&Number(m[1])<=10?Number(m[1]):null};
+  }
+  function specialForm(id,name){
+    const forms=[...document.querySelectorAll('form')].filter(f=>
+      f.querySelector('input[name="bgid"]')?.value===String(id));
+    // De server-action is leidend; de game gebruikt niet altijd tabellen.
+    const exact=forms.find(f=>String(f.querySelector('input[name="action"]')?.value||'').toLowerCase()==='train_special');
+    if(exact)return exact;
+    // Alleen binnen een expliciet als Special gemarkeerde rij terugvallen.
+    return forms.find(f=>/\b(?:speciaal|special)\b/i.test(clean(f.closest('tr')?.textContent)) && !/\b(?:aanval|attack|verdediging|defen[cs]e)\b/i.test(clean(f.closest('tr')?.textContent)) &&
+      /^train_/i.test(String(f.querySelector('input[name="action"]')?.value||'')))||null;
+  }
+  function specialTrain(id,name){
+    const f=specialForm(id,name);
+    const button=f?.querySelector('input[type="submit"],input[type="button"],button[type="submit"],button:not([type])');
+    if(!button||button.disabled||f.querySelector('span[data-timecb="bodyguard"]'))return false;
+    return clickWithBgConfirm(button);
   }
   function available(){ return [...document.querySelectorAll('input[name="bgtype"]')].map(x=>x.value); }
   function cooldownEnd(){
@@ -4466,8 +4530,8 @@ Naam3"></textarea><br><br>
       return !!row && rowWords.test(clean(row.textContent));
     });
     return forms.find(f=>{
-      const b=f.querySelector('input[type="submit"],button[type="submit"]');
-      return !!b && !b.disabled && !f.querySelector('span[data-timecb="bodyguard"]');
+      const b=f.querySelector('input[type="submit"],button[type="submit"],input[type="button"],button:not([type])');
+      return !!b && !b.disabled && (mode==='untrain' || !f.querySelector('span[data-timecb="bodyguard"]'));
     }) || null;
   }
   function clickAction(id,action){
@@ -4477,8 +4541,8 @@ Naam3"></textarea><br><br>
     // daadwerkelijke Attack/Defence-rij die de gebruiker ziet.
     if(action==='untrain_attack') f=statRowForm(id,'attack','untrain');
     else if(action==='untrain_defense') f=statRowForm(id,'defense','untrain');
-    const b=f?.querySelector('input[type="submit"],button[type="submit"]');
-    if(!b||b.disabled||f.querySelector('span[data-timecb="bodyguard"]'))return false;
+    const b=f?.querySelector('input[type="submit"],button[type="submit"],input[type="button"],button:not([type])');
+    if(!b||b.disabled||(!action.startsWith('untrain_')&&f.querySelector('span[data-timecb="bodyguard"]')))return false;
     return clickWithBgConfirm(b);
   }
   function hire(name){
@@ -4505,6 +4569,7 @@ Naam3"></textarea><br><br>
     if(currentDefense<targetDefense)train.push(['train_defense',`verdediging ${currentDefense}/${targetDefense}`]);
     return {detrain,train};
   }
+  function setSwapPending(value){swapPending=value||null;GM_Set(K_BG_SWAP,swapPending);}
   function setDetrainPending(value){
     detrainPending=!!value;
     GM_Set(K_DETRAIN_PENDING,detrainPending);
@@ -4524,12 +4589,9 @@ Naam3"></textarea><br><br>
     if(!needsWork){
       return !nextCheckAt || Date.now()>=nextCheckAt;
     }
-    // De-trainen heeft geen servertrainingstimer. Als uit de laatste inspectie
-    // bekend is dat er surplus is, mag Bodyguard ook tijdens een train-cooldown
-    // terugkomen voor een untrain-actie.
-    const due=detrainPending
-      ? Math.max(nextCheckAt,localCooldownUntil)
-      : Math.max(nextCheckAt,cooldownEnd(),localCooldownUntil);
+    // Omtrainen gebruikt hetzelfde vrije trainingsslot, ook voor een untrain.
+    // Tijdens een cooldown worden geen extra levels afgebouwd.
+    const due=Math.max(nextCheckAt,cooldownEnd(),localCooldownUntil);
     return Date.now()>=due;
   }
   function nextDueAt(){
@@ -4537,9 +4599,7 @@ Naam3"></textarea><br><br>
     if(!needsWork){
       return nextCheckAt>Date.now() ? nextCheckAt : Date.now()+250;
     }
-    const due=detrainPending
-      ? Math.max(nextCheckAt,localCooldownUntil)
-      : Math.max(nextCheckAt,cooldownEnd(),localCooldownUntil);
+    const due=Math.max(nextCheckAt,cooldownEnd(),localCooldownUntil);
     return due>Date.now() ? due : Date.now()+250;
   }
   function paint(){
@@ -4554,7 +4614,7 @@ Naam3"></textarea><br><br>
     const wait=remaining();
     const ptxt=priorityMode==='strict'?'stipt':'normaal';
     const planState=!needsWork?'doelen bereikt':(actionDue()?'actie gereed':`gepland over ${fmt(Math.max(0,nextDueAt()-Date.now()))}`);
-    block.querySelector('#mrbBgInfo').textContent=(wait?`${lastStatus} • volgende actie over ${fmt(wait)}`:lastStatus)+` • ${planState} • prioriteit: ${ptxt} • omtrainen: exact doel • ontbrekende BGs: automatisch kopen • ontslaan: uit`;
+    block.querySelector('#mrbBgInfo').textContent=(wait?`${lastStatus} • volgende actie over ${fmt(wait)}`:lastStatus)+` • ${planState} • prioriteit: ${ptxt} • omtrainen: 1 level per wissel • ontbrekende BGs: automatisch kopen • ontslaan: uit`;
   }
 
   async function tick(force=false){
@@ -4577,14 +4637,20 @@ Naam3"></textarea><br><br>
       }
       lastStatus='Navigeren naar Bodyguards voor gereedstaande actie';paint();navigate();return;
     }
-    const c=cfg(); if(!c.lineup.length){setDetrainPending(false);setWorkState(false,0);lastStatus='Geen bodyguards geselecteerd';paint();return;}
+    // Ook op de BG-pagina zelf geldt de persistent opgeslagen deadline.
+    // Hiermee kan een SPA-refresh de 1-minuut-afbouwgrens niet omzeilen.
+    if(!force && Date.now()<nextCheckAt)return;
+    const c=cfg();
+    const specialNames=SPECIAL_NAMES.filter(n=>special[n]?.use && special[n].target>0);
+    const selectedNames=[...new Set([...c.lineup,...specialNames])];
+    if(!selectedNames.length){setSwapPending(null);setDetrainPending(false);setWorkState(false,0);lastStatus='Geen bodyguards geselecteerd';paint();return;}
     busy=true;
     try{
       const owned=readOwned(),avail=available();
 
-      // Eerst ontbrekende bodyguards afhandelen zoals voorheen.
-      for(const name of c.lineup){
-        if(owned[name])continue;
+      // Een begonnen levelwissel krijgt altijd voorrang op nieuwe aankopen.
+      for(const name of selectedNames){
+        if(owned[name] || swapPending)continue;
         if(avail.includes(name)&&hire(name)){
           lastStatus=`${name} wordt aangenomen`; GM_Set(K_LAST,Date.now()); localCooldownUntil=Date.now()+7000; setWorkState(true,localCooldownUntil); paint(); return;
         }
@@ -4594,13 +4660,31 @@ Naam3"></textarea><br><br>
       const detrainJobs=[];
       const trainJobs=[];
       const equipJobs=[];
-      for(const name of c.lineup){
+      const specialJobs=[];
+      const unknownStats=[];
+      const unknownSpecial=[];
+      const invalidTargets=[];
+      for(const name of selectedNames){
         const o=owned[name]; if(!o)continue;
-        const eq=equipmentAction(name,o);
-        if(eq)equipJobs.push({name,id:o.id,action:eq});
-        const stats=statActions(name,o,c.targets[name]);
-        for(const a of stats.detrain)detrainJobs.push({name,id:o.id,action:a});
-        for(const a of stats.train)trainJobs.push({name,id:o.id,action:a});
+        // Special-only wijzigt geen aanval/verdediging en koopt geen wapen/vest.
+        if(c.lineup.includes(name)){
+          const t=c.targets[name];
+          if(clamp(t.att)+clamp(t.def)>10)invalidTargets.push(name);
+          else if(!o.statsKnown || o.att+o.def>10)unknownStats.push(name);
+          else{
+            const eq=equipmentAction(name,o);
+            if(eq)equipJobs.push({name,id:o.id,action:eq});
+            const stats=statActions(name,o,t);
+            for(const a of stats.detrain)detrainJobs.push({name,id:o.id,action:a});
+            for(const a of stats.train)trainJobs.push({name,id:o.id,action:a});
+          }
+        }
+        if(specialNames.includes(name)){
+          const target=clamp(special[name].target);
+          if(o.special?.available && Number.isInteger(o.special.value)){
+            if(o.special.value<target)specialJobs.push({name,id:o.id,action:['train_special',`Special ${o.special.value}/${target}`]});
+          }else unknownSpecial.push(name);
+        }
       }
       setDetrainPending(detrainJobs.length>0);
 
@@ -4611,27 +4695,89 @@ Naam3"></textarea><br><br>
         lastStatus=`Korte server-settle (${fmt(settledWait)})`; paint(); return;
       }
 
-      // TEST20E: zodra de 1-minuut train-timer vrij is, benutten we dat slot
-      // eerst voor exact een benodigde TRAIN-actie. Tijdens de daarna lopende
-      // timer mogen UNTRAIN-acties gewoon doorgaan.
-      if(trainingWait<=0 && trainJobs.length){
-        const j=trainJobs[0],n=j.action;
-        if(clickAction(j.id,n[0])){
-          lastStatus=`${j.name}: ${n[1]}`; GM_Set(K_LAST,Date.now());
-          localCooldownUntil=Date.now()+1800;
-          setWorkState(true,localCooldownUntil); paint(); return;
+      // COM-levelwissel: maximaal één vrijgemaakt level, eerst bewezen aanvullen.
+      // Een marker is vóór de klik opgeslagen en overleeft ook een volledige refresh.
+      // Een mislukte of onleesbare klik mag geen tweede untrain veroorzaken.
+      const defer=(text,ms)=>{lastStatus=text;setWorkState(true,Date.now()+Math.max(1000,ms));paint();};
+      const clicked=(text,ms)=>{lastStatus=text;GM_Set(K_LAST,Date.now());localCooldownUntil=Date.now()+ms;setWorkState(true,localCooldownUntil);paint();};
+      const toAction=stat=>stat==='att'?'train_attack':'train_defense';
+      const byName=new Map(selectedNames.filter(n=>owned[n]).map(n=>[n,owned[n]]));
+      if(swapPending){
+        const p=swapPending,o=byName.get(p.name),target=c.targets[p.name];
+        // Andere opstelling/nieuwe BG: nooit een oude marker op een nieuwe ID toepassen.
+        if(!target){setSwapPending(null);}
+        else if(!o){defer(`${p.name}: wacht op actuele bodyguardgegevens voor levelwissel`,15000);return;}
+        else if(String(o.id)!==String(p.id)){setSwapPending(null);}
+        else if(!o.statsKnown || o.att+o.def>10){defer(`${p.name}: levelwissel nog niet leesbaar`,15000);return;}
+        else if(o[p.to]>p.beforeTo || o[p.to]>=clamp(target[p.to])){setSwapPending(null);}
+        else if(clamp(target.att)+clamp(target.def)>10){
+          defer(`${p.name}: Attack + Defense doel mag niet boven 10 zijn`,60000);return;
+        }else if(o[p.from]>=p.beforeFrom){
+          // Untrain nog niet bevestigd. Geen extra untrain in dezelfde minuut.
+          const age=Date.now()-p.at;
+          if(age<BG_TRAIN_INTERVAL){
+            defer(`${p.name}: wacht op bevestiging van vrijgemaakt level`,Math.min(5000,BG_TRAIN_INTERVAL-age));return;
+          }
+          // Na een hele minuut zonder statwijziging kan het bestaande slot opnieuw
+          // zorgvuldig worden geïnspecteerd. De live waardes zijn leidend.
+          setSwapPending(null);
+        }else if(o.att+o.def>=10){
+          // Handmatige wijziging heeft de vrije plek ingevuld: opnieuw beoordelen.
+          setSwapPending(null);
+        }else{
+          if(trainingWait>0){defer(`${p.name}: wacht op training voor levelwissel`,trainingWait);return;}
+          if(p.phase==='train' && Date.now()-p.at<BG_TRAIN_INTERVAL){
+            defer(`${p.name}: wacht op bevestiging van training`,BG_TRAIN_INTERVAL-(Date.now()-p.at));return;
+          }
+          const action=toAction(p.to);
+          setSwapPending({...p,phase:'train',at:Date.now()});
+          if(clickAction(o.id,action)){
+            clicked(`${p.name}: vrijgemaakt level opnieuw trainen`,BG_TRAIN_INTERVAL);return;
+          }
+          setSwapPending(p);defer(`${p.name}: Train-knop niet gevonden of geblokkeerd (${action})`,4000);return;
         }
       }
 
-      if(detrainJobs.length){
-        const j=detrainJobs[0],n=j.action;
-        if(clickAction(j.id,n[0])){
-          lastStatus=`${j.name}: ${n[1]}`; GM_Set(K_LAST,Date.now());
-          // Untrain heeft geen minuut-cooldown; alleen kort wachten op DOM/server-settle.
-          localCooldownUntil=Date.now()+1200;
-          setWorkState(true,localCooldownUntil); paint(); return;
+      if(trainingWait<=0){
+        // Eerst vrij beschikbare Attack/Defense-levels benutten.
+        const direct=trainJobs.find(j=>{const o=byName.get(j.name);return o && o.att+o.def<10;});
+        if(direct){
+          const n=direct.action;
+          if(clickAction(direct.id,n[0])){clicked(`${direct.name}: ${n[1]}`,BG_TRAIN_INTERVAL);return;}
         }
-        lastStatus=`${j.name}: wacht op knop voor ${n[1]}`; setWorkState(true,Date.now()+4000); paint(); return;
+        // Special heeft een eigen doel, ook bij een volle reguliere levelbalk.
+        // Nooit een normaal level verwijderen om Special te trainen.
+        for(const j of specialJobs){
+          if(specialTrain(j.id,j.name)){clicked(`${j.name}: ${j.action[1]}`,BG_TRAIN_INTERVAL);return;}
+        }
+        const swap=detrainJobs.find(j=>{
+          const o=byName.get(j.name),t=c.targets[j.name];
+          return o && t && o.att+o.def===10 && (o.att<clamp(t.att)||o.def<clamp(t.def));
+        });
+        if(swap){
+          const o=byName.get(swap.name),t=c.targets[swap.name],n=swap.action;
+          const to=o.att<clamp(t.att)?'att':'def',from=n[0]==='untrain_attack'?'att':'def';
+          if(from===to){defer(`${swap.name}: ongeldige levelwissel`,60000);return;}
+          setSwapPending({name:swap.name,id:String(o.id),from,to,beforeFrom:o[from],beforeTo:o[to],phase:'untrain',at:Date.now()});
+          if(clickAction(swap.id,n[0])){
+            clicked(`${swap.name}: één level vrijgemaakt voor ${to==='att'?'Attack':'Defense'}`,1200);return;
+          }
+          setSwapPending(null);defer(`${swap.name}: Untrain-knop niet gevonden in juiste statrij`,4000);return;
+        }
+        // Lagere doelverdeling: hoogstens 1 level per volledig trainingsinterval.
+        const reduction=detrainJobs.find(j=>{
+          const o=byName.get(j.name),t=c.targets[j.name];
+          // Bij een ontbrekende Train-knop nooit extra levels vrijmaken.
+          return o && t && o.att+o.def>clamp(t.att)+clamp(t.def);
+        });
+        if(reduction){
+          const j=reduction,n=j.action;
+          if(clickAction(j.id,n[0])){clicked(`${j.name}: geleidelijk ${n[1]}`,BG_TRAIN_INTERVAL);return;}
+          defer(`${j.name}: wacht op knop voor ${n[1]}`,4000);return;
+        }
+      }
+      if(detrainJobs.length || trainJobs.length || specialJobs.length){
+        defer(trainingWait>0?'Wachten op trainingstimer voor volgende levelwissel':'Train-knop nog niet beschikbaar; opnieuw controleren',trainingWait||15000);return;
       }
 
       // Equipmentgedrag blijft behouden, maar pas wanneer er geen stat-surplus
@@ -4644,12 +4790,11 @@ Naam3"></textarea><br><br>
         lastStatus=`${j.name}: wacht op knop voor ${n[1]}`; setWorkState(true,Date.now()+15000); paint(); return;
       }
 
-      if(trainJobs.length && trainingWait>0){
-        setWorkState(true,Date.now()+trainingWait);
-        lastStatus=`Wachten op trainingstimer; geen de-trainwerk meer`; paint(); return;
-      }
-
-      setDetrainPending(false);
+      if(invalidTargets.length){defer(`${invalidTargets.join(', ')}: Attack + Defense doel mag niet boven 10 zijn`,60000);return;}
+      if(unknownStats.length){defer(`${unknownStats.join(', ')}: Attack/Defense-waarde niet herkenbaar`,60000);return;}
+      if(unknownSpecial.length){defer(`${unknownSpecial.join(', ')}: Special-waarde/knop niet herkenbaar`,60000);return;}
+      if(selectedNames.some(n=>!owned[n])){defer('Ontbrekende bodyguard opnieuw controleren',15000);return;}
+      setSwapPending(null);setDetrainPending(false);
       setWorkState(false,Date.now()+BODYGUARD_RECHECK_MS); lastStatus='Alle geselecteerde bodyguards hebben hun doel bereikt'; paint();
     } finally { await sleep(700); busy=false; }
   }
@@ -4664,6 +4809,9 @@ Naam3"></textarea><br><br>
   // Custom wijzigingen worden ook zonder Save-knop bewaard.
   customRoot.addEventListener('change',e=>{
     if(e.isTrusted && mode==='custom' && e.target.matches('[data-bg-use],[data-bg-att],[data-bg-def]'))save();
+  });
+  specialRoot.addEventListener('change',e=>{
+    if(e.isTrusted && e.target.matches('[data-bg-special-use],[data-bg-special-target]'))save();
   });
   block.querySelector('#mrbBgPriority').addEventListener('click',()=>{
     priorityMode=priorityMode==='strict'?'normal':'strict';
@@ -4682,7 +4830,7 @@ Naam3"></textarea><br><br>
   }
 
   unsafeWindow.mrbV10BodyguardTrainer=Object.freeze({
-    state:()=>({on,busy,needsWork,nextAt:nextDueAt(),priorityMode,lastStatus})
+    state:()=>({on,busy,needsWork,nextAt:nextDueAt(),priorityMode,lastStatus,swapPending:swapPending?{...swapPending}:null,special:JSON.parse(JSON.stringify(special))})
   });
 
   paint();
